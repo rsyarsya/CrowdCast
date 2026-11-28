@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
@@ -34,6 +35,10 @@ class ForecastRunner:
     The forecasters assume one value per minute without gaps. When a gap longer
     than `max_gap` appears (worker restart, video loop, API outage), the history
     restarts and forecasting waits until enough new minutes are collected.
+
+    `scene_time` turns a record timestamp into the local clock time of the scene,
+    which time-aware forecasters use. For a live camera that is the timestamp in
+    the camera's time zone; for a replayed recording it is the time in the video.
     """
 
     def __init__(
@@ -43,8 +48,10 @@ class ForecastRunner:
         interval: timedelta = timedelta(minutes=1),
         max_gap: timedelta = timedelta(minutes=5),
         max_history: int = 180,
+        scene_time: Callable[[datetime], datetime] | None = None,
     ) -> None:
         self.forecaster = forecaster
+        self.scene_time = scene_time or (lambda timestamp: timestamp)
         self.thresholds = thresholds
         self.interval = interval
         self.max_gap = max_gap
@@ -74,7 +81,7 @@ class ForecastRunner:
         values = self._fill_small_gaps()
         if len(values) < self.forecaster.min_history:
             return []
-        predicted = self.forecaster.predict(values)
+        predicted = self.forecaster.predict(values, self.scene_time(timestamp))
         return [
             ForecastPoint(
                 timestamp=timestamp,

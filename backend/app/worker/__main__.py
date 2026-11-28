@@ -13,7 +13,9 @@ from __future__ import annotations
 import argparse
 import logging
 import signal
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -43,10 +45,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--source", type=Path, help="Override the camera's video source")
     parser.add_argument("--start-minute", type=float, default=300, help="Video position to start from")
     parser.add_argument("--no-loop", action="store_true", help="Stop at the end of the video")
-    parser.add_argument("--weights", default="yolo11n.pt")
-    parser.add_argument("--imgsz", type=int, default=960)
-    parser.add_argument("--conf", type=float, default=0.15)
-    parser.add_argument("--tiles", default="2x2", help="'none' or ROWSxCOLS")
+    parser.add_argument("--weights", default="yolo11s.pt")
+    parser.add_argument("--imgsz", type=int, default=1280)
+    parser.add_argument("--conf", type=float, default=0.10)
+    parser.add_argument("--tiles", default="none", help="'none' or ROWSxCOLS")
     parser.add_argument("--detect-fps", type=float, default=2.0)
     parser.add_argument("--stream-fps", type=float, default=10.0)
     parser.add_argument("--smoothing-window", type=float, default=5.0, help="Rolling median window (s)")
@@ -58,12 +60,34 @@ def parse_args() -> argparse.Namespace:
         help="Model from experiments/phase5_forecast.py (default: data/models/forecast/<camera>.pt|.json)",
     )
     parser.add_argument("--no-forecast", action="store_true", help="Do not send predictions")
+    parser.add_argument(
+        "--scene-start",
+        type=datetime.fromisoformat,
+        help="Local time of the first video frame, e.g. 2026-08-25T18:00:00+09:00. Time-aware "
+        "forecasts then use the time in the video instead of the replay clock.",
+    )
     return parser.parse_args()
 
 
 def resolve_source(source: str) -> Path:
     path = Path(source)
     return path if path.is_absolute() else BACKEND_DIR / path
+
+
+def scene_clock(source, video_start: datetime | None, zone: str):
+    """Map a record timestamp to the clock time of the scene."""
+    if video_start is None:
+        local = ZoneInfo(zone)
+        return lambda timestamp: timestamp.astimezone(local)
+    if video_start.tzinfo is None:
+        raise SystemExit("--scene-start must include a timezone offset")
+
+    def at(timestamp: datetime) -> datetime:
+        # The record is a little older than the frame being read now.
+        lag = datetime.now(timezone.utc) - timestamp
+        return video_start + timedelta(seconds=source.position / source.fps) - lag
+
+    return at
 
 
 def main() -> None:
@@ -102,14 +126,17 @@ def main() -> None:
     )
     forecast = None
     if not args.no_forecast:
-        from datetime import timedelta
-
         from app.services.forecast.loader import find_model_file, load_forecaster
         from app.worker.forecasting import ForecastRunner
 
         model_path = args.forecast_model or find_model_file(BACKEND_DIR / "data" / "models" / "forecast", args.camera)
         forecaster = load_forecaster(model_path)
-        forecast = ForecastRunner(forecaster, thresholds, interval=timedelta(seconds=args.interval))
+        forecast = ForecastRunner(
+            forecaster,
+            thresholds,
+            interval=timedelta(seconds=args.interval),
+            scene_time=scene_clock(source, args.scene_start, settings.TIMEZONE),
+        )
         forecast.seed(client.get_recent_records())
         logger.info(
             "Forecasting with %s (%d minutes of history loaded, %d needed)",
