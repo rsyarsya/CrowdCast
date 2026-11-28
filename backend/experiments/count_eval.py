@@ -36,19 +36,20 @@ import pandas as pd
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_DIR))
+sys.path.insert(0, str(BACKEND_DIR / "experiments"))
 
 from app.services.forecast.metrics import score  # noqa: E402
 from app.services.vision.classifier import StatusThresholds, classify  # noqa: E402
 from app.services.vision.roi import Roi, anchor_point, box_in_polygon, point_in_polygon  # noqa: E402
 from app.services.vision.types import Box  # noqa: E402
+from phase3_dataset import DET_ROOT, VIDEO_DIR, video_start  # noqa: E402
 
 EXP_DIR = BACKEND_DIR / "experiments"
-DET_DIR = EXP_DIR / "outputs" / "phase3" / "detections"
 OUT_DIR = EXP_DIR / "outputs" / "count_eval"
 LABEL_DIR = EXP_DIR / "labels"
 ROI_DIR = EXP_DIR / "configs" / "roi"
-VIDEO = next((BACKEND_DIR / "data" / "videos").glob("*.mp4"), None)
-VIDEO_START = datetime.fromisoformat("2026-08-25T18:00:00+09:00")
+DEFAULT_CONFIG = "yolo11s_1280_none_conf0.1"
+START_TIME = "18:00:00+09:00"
 STATUSES = ("Sepi", "Normal", "Ramai")
 WINDOW = "CrowdCast labels - left: add, right: undo, Enter: next, b: back, Esc: quit"
 
@@ -75,8 +76,19 @@ def video_info(path: Path) -> tuple[float, int, int]:
     return info
 
 
-def detected_frames() -> np.ndarray:
-    frames = [pd.read_csv(f, usecols=["frame"]).frame.unique() for f in sorted(DET_DIR.glob("chunk_*.csv.gz"))]
+def resolve(args: argparse.Namespace) -> None:
+    """The video comes from --video or the label file; detections from --config."""
+    if args.video is None:
+        if not label_path(args.camera).exists():
+            raise SystemExit("Pass --video for a new label file")
+        args.video = VIDEO_DIR / load_labels(args.camera)["video"]
+    elif not args.video.is_absolute() and not args.video.exists():
+        args.video = VIDEO_DIR / args.video
+    args.det_dir = DET_ROOT / args.config / args.video.stem
+
+
+def detected_frames(det_dir: Path) -> np.ndarray:
+    frames = [pd.read_csv(f, usecols=["frame"]).frame.unique() for f in sorted(det_dir.glob("chunk_*.csv.gz"))]
     if not frames:
         raise SystemExit("No saved detections. Run phase3_dataset.py extract first.")
     return np.sort(np.concatenate(frames))
@@ -87,8 +99,11 @@ def sample(args: argparse.Namespace) -> None:
     if path.exists() and not args.force:
         raise SystemExit(f"{path} exists. Use --force to replace it and lose its labels.")
     fps, _, _ = video_info(args.video)
-    minutes = pd.read_csv(EXP_DIR / "outputs" / "phase3" / f"{args.camera}_minutes.csv", parse_dates=["timestamp"])
-    available = detected_frames()
+    start = video_start(args.video, START_TIME)
+    minutes = pd.read_csv(EXP_DIR / "outputs" / "phase3" / f"{args.camera}_minutes.csv")
+    minutes = minutes[minutes.night == start.date().isoformat()]
+    minutes["timestamp"] = [datetime.fromisoformat(t) for t in minutes.timestamp]
+    available = detected_frames(args.det_dir)
     per_status = -(-args.frames // len(STATUSES))
     chosen = []
     for status in STATUSES:
@@ -97,7 +112,7 @@ def sample(args: argparse.Namespace) -> None:
             continue
         picks = np.unique(np.linspace(0, len(group) - 1, min(per_status, len(group))).round().astype(int))
         for row in group.iloc[picks].itertuples():
-            target = ((row.timestamp - VIDEO_START).total_seconds() + 30) * fps
+            target = ((row.timestamp - start).total_seconds() + 30) * fps
             frame = int(available[np.abs(available - target).argmin()])
             chosen.append({"frame": frame, "minute": row.timestamp.isoformat(), "minute_status": status, "points": None})
     chosen.sort(key=lambda item: item["frame"])
@@ -175,9 +190,9 @@ def label(args: argparse.Namespace) -> None:
     print(f"{done}/{len(items)} frames labeled, saved to {label_path(args.camera)}")
 
 
-def load_boxes(frames: set[int]) -> dict[int, list[Box]]:
+def load_boxes(det_dir: Path, frames: set[int]) -> dict[int, list[Box]]:
     boxes: dict[int, list[Box]] = {f: [] for f in frames}
-    for path in sorted(DET_DIR.glob("chunk_*.csv.gz")):
+    for path in sorted(det_dir.glob("chunk_*.csv.gz")):
         with gzip.open(path, "rt", encoding="utf-8") as f:
             df = pd.read_csv(f)
         for r in df[df.frame.isin(frames) & (df.score >= 0)].itertuples():
@@ -257,7 +272,7 @@ def evaluate(args: argparse.Namespace) -> None:
     _, w, h = video_info(args.video)
     polygon = Roi.from_json((ROI_DIR / f"{args.camera}.json").read_text()).to_pixels(w, h)
     th = StatusThresholds(args.normal_from, args.ramai_from)
-    boxes_by_frame = load_boxes({item["frame"] for item in items})
+    boxes_by_frame = load_boxes(args.det_dir, {item["frame"] for item in items})
     df = frame_table(items, boxes_by_frame, polygon, w, h, args.pad, th)
 
     total = score(df.pred_count.tolist(), df.label_count.tolist(), df.pred_status.tolist(), df.label_status.tolist())
@@ -398,8 +413,10 @@ def main() -> None:
         p.add_argument("--pad", type=float, default=0.15, help="Box growth for matching clicks")
     for p in sub.choices.values():
         p.add_argument("--camera", default="kabukicho")
-        p.add_argument("--video", type=Path, default=VIDEO)
+        p.add_argument("--video", type=Path, help="Video file or name in data/videos (default: from the labels)")
+        p.add_argument("--config", default=DEFAULT_CONFIG, help="Detection folder from phase3_dataset.py extract")
     args = parser.parse_args()
+    resolve(args)
     {"sample": sample, "label": label, "evaluate": evaluate, "sweep": sweep}[args.cmd](args)
 
 

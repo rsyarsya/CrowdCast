@@ -1,19 +1,24 @@
-"""Compare crowd forecasters (5, 15, 30 minutes ahead) on the per-minute dataset.
+"""Compare crowd forecasters (5, 15, 30 minutes ahead) on the multi-night dataset.
 
 Run from the backend folder after `phase3_dataset.py build`:
-    .\\.venv\\Scripts\\python.exe experiments\\phase5_forecast.py
+    .\\.venv\\Scripts\\python.exe experiments\\phase5_forecast.py --normal 4 --ramai 12
 
-The series is split by time: the first 60% of minutes for training, the next
-20% for validation (model and hyperparameter choice), the last 20% for the
-final test. Nothing is shuffled, so no model ever sees the future it predicts.
-The model with the lowest mean validation MAE is saved to
+The data is split by night: models learn from the --train nights, the --val
+night chooses the model and its settings, and the --test night, which no model
+has seen, gives the final numbers. Windows never cross from one night into the
+next. The model with the lowest mean validation MAE is saved to
 data/models/forecast/<camera>.json or .pt for the vision worker.
+
+Time-aware models (profile, *_time) also get the local clock time of the
+scene, so they can learn that some hours of the night are busier than others.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -22,10 +27,11 @@ import pandas as pd
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_DIR))
 
-from app.services.forecast.base import HORIZONS  # noqa: E402
+from app.services.forecast.base import HORIZONS, time_of_day  # noqa: E402
 from app.services.forecast.baselines import MovingAverageForecaster, NaiveForecaster  # noqa: E402
 from app.services.forecast.linear import LinearLagForecaster  # noqa: E402
 from app.services.forecast.metrics import score  # noqa: E402
+from app.services.forecast.profile import ProfileForecaster  # noqa: E402
 from app.services.vision.classifier import StatusThresholds, classify  # noqa: E402
 
 DATASET = BACKEND_DIR / "experiments" / "outputs" / "phase3" / "kabukicho_minutes.csv"
@@ -34,22 +40,53 @@ MODELS_DIR = BACKEND_DIR / "data" / "models" / "forecast"
 LAGS = 30
 
 
-def windows(series: np.ndarray, start: int, end: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Samples whose last observed minute i lies in [start, end) and whose targets exist.
-
-    Inputs may reach back before `start` (the past is allowed), targets never
-    reach past the end of the series.
-    """
-    idx = [i for i in range(max(start, LAGS - 1), end) if i + max(HORIZONS) < len(series)]
-    X = np.stack([series[i - LAGS + 1 : i + 1] for i in idx])
-    y = np.stack([[series[i + h] for h in HORIZONS] for i in idx])
-    return X, y, np.array(idx)
+@dataclass
+class Night:
+    values: np.ndarray
+    times: list[datetime]
 
 
-def predict_all(model, X: np.ndarray) -> np.ndarray:
+@dataclass
+class Windows:
+    X: np.ndarray  # (n, LAGS) counts
+    y: np.ndarray  # (n, len(HORIZONS)) targets
+    at: list[datetime]  # time of the last observed minute
+    T: np.ndarray  # (n, LAGS, 2) clock time of every input minute
+    night: list[str]
+    index: np.ndarray  # position of the last observed minute in its night
+
+
+def load_nights(path: Path) -> dict[str, Night]:
+    df = pd.read_csv(path)
+    nights = {}
+    for name, group in df.groupby("night", sort=True):
+        times = [datetime.fromisoformat(t) for t in group.timestamp]
+        steps = {(b - a).total_seconds() for a, b in zip(times, times[1:])}
+        if steps - {60.0}:
+            raise SystemExit(f"Night {name} has gaps or duplicate minutes")
+        nights[str(name)] = Night(group.people_count.to_numpy(dtype=float), times)
+    return nights
+
+
+def windows(nights: dict[str, Night], names: list[str]) -> Windows:
+    X, y, at, T, night, index = [], [], [], [], [], []
+    for name in names:
+        n = nights[name]
+        clock = np.array([time_of_day(t) for t in n.times])
+        for i in range(LAGS - 1, len(n.values) - max(HORIZONS)):
+            X.append(n.values[i - LAGS + 1 : i + 1])
+            y.append([n.values[i + h] for h in HORIZONS])
+            at.append(n.times[i])
+            T.append(clock[i - LAGS + 1 : i + 1])
+            night.append(name)
+            index.append(i)
+    return Windows(np.array(X), np.array(y), at, np.array(T), night, np.array(index))
+
+
+def predict_all(model, w: Windows) -> np.ndarray:
     if hasattr(model, "predict_many"):
-        return model.predict_many(X)
-    return np.array([[model.predict(list(row))[h] for h in HORIZONS] for row in X])
+        return model.predict_many(w.X, w.T if model.time_features else None)
+    return np.array([[model.predict(list(row), at)[h] for h in HORIZONS] for row, at in zip(w.X, w.at)])
 
 
 def evaluate(pred: np.ndarray, y: np.ndarray, th: StatusThresholds) -> dict[str, float]:
@@ -65,105 +102,127 @@ def evaluate(pred: np.ndarray, y: np.ndarray, th: StatusThresholds) -> dict[str,
     return row
 
 
+def family_of(name: str) -> str:
+    if name.startswith("gru"):
+        return name.split("_seed")[0] + " (mean of seeds)"
+    return name
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dataset", type=Path, default=DATASET)
+    parser.add_argument("--train", nargs="+", default=["2026-08-21", "2026-08-22", "2026-08-24"])
+    parser.add_argument("--val", nargs="+", default=["2026-08-25"])
+    parser.add_argument("--test", nargs="+", default=["2026-08-27"])
     parser.add_argument("--camera-code", default="CAM-02", help="Name of the saved model file")
-    parser.add_argument("--normal", type=float, default=4, help="Camera threshold_normal")
-    parser.add_argument("--ramai", type=float, default=12, help="Camera threshold_ramai")
+    parser.add_argument("--normal", type=float, required=True, help="Camera threshold_normal")
+    parser.add_argument("--ramai", type=float, required=True, help="Camera threshold_ramai")
     parser.add_argument("--seeds", type=int, default=5, help="GRU training runs averaged in the report")
     parser.add_argument("--no-gru", action="store_true")
     args = parser.parse_args()
 
-    df = pd.read_csv(args.dataset, parse_dates=["timestamp"]).sort_values("timestamp")
-    series = df["people_count"].to_numpy(dtype=float)
-    n = len(series)
-    n_train, n_val = int(n * 0.6), int(n * 0.8)
+    nights = load_nights(args.dataset)
+    missing = set(args.train + args.val + args.test) - set(nights)
+    if missing:
+        raise SystemExit(f"Nights not in the dataset: {sorted(missing)}")
     th = StatusThresholds(args.normal, args.ramai)
-    splits = {
-        "train": windows(series, 0, n_train - max(HORIZONS)),  # train targets stay inside train
-        "val": windows(series, n_train, n_val - max(HORIZONS)),
-        "test": windows(series, n_val, n),
-    }
-    print(f"{n} minutes: train {n_train}, val {n_val - n_train}, test {n - n_val}; "
-          f"samples train/val/test = {', '.join(str(len(s[1])) for s in splits.values())}")
-    train_series = series[:n_train]
+    splits = {"train": windows(nights, args.train), "val": windows(nights, args.val), "test": windows(nights, args.test)}
+    print(", ".join(f"{k}: {'+'.join(v)}" for k, v in (("train", args.train), ("val", args.val), ("test", args.test))))
+    print("windows " + ", ".join(f"{k} {len(w.X)}" for k, w in splits.items()))
 
+    train = splits["train"]
+    segments = [(nights[n].values.tolist(), nights[n].times) for n in args.train]
     candidates: dict[str, object] = {"naive": NaiveForecaster()}
     for window in (5, 10, 15, 30):
         candidates[f"moving_average_{window}"] = MovingAverageForecaster(window)
+    for bin_minutes in (10, 30):
+        candidates[f"profile_{bin_minutes}m"] = ProfileForecaster.fit(segments, bin_minutes, adjust=False)
+        candidates[f"profile_{bin_minutes}m_adjusted"] = ProfileForecaster.fit(segments, bin_minutes, adjust=True)
+    last_clock = train.T[:, -1, :]
     for ridge in (1.0, 10.0, 100.0, 1000.0):
-        candidates[f"linear_ridge{ridge:g}"] = LinearLagForecaster.fit(train_series, LAGS, ridge)
+        candidates[f"linear_ridge{ridge:g}"] = LinearLagForecaster.fit_windows(train.X, train.y, ridge)
+        candidates[f"linear_ridge{ridge:g}_time"] = LinearLagForecaster.fit_windows(
+            train.X, train.y, ridge, times=last_clock
+        )
 
-    gru_runs = []
+    gru_runs: dict[str, object] = {}
     if not args.no_gru:
         from app.services.forecast.gru import GruForecaster
 
-        (Xtr, ytr, _), (Xva, yva, _) = splits["train"], splits["val"]
-        mean, std = float(train_series.mean()), float(train_series.std() or 1.0)
-        gru_runs = [GruForecaster.fit(Xtr, ytr, Xva, yva, mean, std, seed=s) for s in range(args.seeds)]
+        val = splits["val"]
+        all_train = np.concatenate([nights[n].values for n in args.train])
+        mean, std = float(all_train.mean()), float(all_train.std() or 1.0)
+        for seed in range(args.seeds):
+            gru_runs[f"gru_seed{seed}"] = GruForecaster.fit(train.X, train.y, val.X, val.y, mean, std, seed=seed)
+            gru_runs[f"gru_time_seed{seed}"] = GruForecaster.fit(
+                train.X, train.y, val.X, val.y, mean, std, seed=seed, T_train=train.T, T_val=val.T
+            )
 
+    models = {**candidates, **gru_runs}
     rows = []
-    for name, model in list(candidates.items()) + [(f"gru_seed{i}", m) for i, m in enumerate(gru_runs)]:
+    for name, model in models.items():
         for split in ("val", "test"):
-            X, y, _ = splits[split]
-            rows.append({"model": name, "split": split, **evaluate(predict_all(model, X), y, th)})
+            w = splits[split]
+            rows.append({"model": name, "family": family_of(name), "split": split,
+                         **evaluate(predict_all(model, w), w.y, th)})
     report = pd.DataFrame(rows)
 
-    # One row per model family for choosing: GRU is averaged over seeds.
-    report["family"] = report["model"].where(~report["model"].str.startswith("gru"), "gru (mean of seeds)")
     summary = report.groupby(["family", "split"], as_index=False).mean(numeric_only=True)
-    val = summary[summary.split == "val"].sort_values("mae_mean")
-    best_family = val.iloc[0]["family"]
-    if best_family == "gru (mean of seeds)":
-        gru_val = report[(report.split == "val") & report.model.str.startswith("gru")]
-        best_name = gru_val.sort_values("mae_mean").iloc[0]["model"]
-        best_model = gru_runs[int(best_name.removeprefix("gru_seed"))]
+    val_summary = summary[summary.split == "val"].sort_values("mae_mean")
+    best_family = val_summary.iloc[0]["family"]
+    if best_family.endswith("(mean of seeds)"):
+        seeds = report[(report.split == "val") & (report.family == best_family)]
+        best_name = seeds.sort_values("mae_mean").iloc[0]["model"]
     else:
-        best_name, best_model = best_family, candidates[best_family]
+        best_name = best_family
+    best_model = models[best_name]
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     report.to_csv(OUT_DIR / "forecast_report.csv", index=False, float_format="%.3f")
-    cols = ["family", "split", "mae_mean"] + [f"mae_{h}" for h in HORIZONS] + [f"status_acc_{h}" for h in HORIZONS]
+    cols = ["family", "mae_mean"] + [f"mae_{h}" for h in HORIZONS] + [f"status_acc_{h}" for h in HORIZONS]
+    fmt = lambda v: f"{v:.2f}"  # noqa: E731
     print("\nValidation (choose):")
-    print(val[cols].to_string(index=False, float_format=lambda v: f"{v:.2f}"))
-    test = summary[summary.split == "test"].set_index("family").loc[val.family].reset_index()
-    print("\nTest (report):")
-    print(test[cols].to_string(index=False, float_format=lambda v: f"{v:.2f}"))
+    print(val_summary[cols].to_string(index=False, float_format=fmt))
+    test = summary[summary.split == "test"].set_index("family").loc[val_summary.family].reset_index()
+    print("\nTest (report, same order):")
+    print(test[cols].to_string(index=False, float_format=fmt))
 
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     for old in MODELS_DIR.glob(f"{args.camera_code}.*"):
         old.unlink()
-    if best_name.startswith("gru"):
-        path = MODELS_DIR / f"{args.camera_code}.pt"
-        best_model.save(path)
+    path = MODELS_DIR / f"{args.camera_code}{'.pt' if best_name.startswith('gru') else '.json'}"
+    if isinstance(best_model, MovingAverageForecaster):
+        path.write_text(f'{{"type": "moving_average", "window": {best_model.window}}}', encoding="utf-8")
+    elif isinstance(best_model, NaiveForecaster):
+        path.write_text('{"type": "naive"}', encoding="utf-8")
     else:
-        path = MODELS_DIR / f"{args.camera_code}.json"
-        if isinstance(best_model, LinearLagForecaster):
-            best_model.save(path)
-        elif isinstance(best_model, MovingAverageForecaster):
-            path.write_text(f'{{"type": "moving_average", "window": {best_model.window}}}', encoding="utf-8")
-        else:
-            path.write_text('{"type": "naive"}', encoding="utf-8")
+        best_model.save(path)
     print(f"\nChosen on validation: {best_name} -> {path}")
-    plot(series, splits["test"], best_model, best_name, n_val, df["timestamp"], OUT_DIR / "forecast_test.png")
+    plot(nights, splits["test"], {best_name: best_model, "naive": candidates["naive"]},
+         OUT_DIR / "forecast_test.png")
 
 
-def plot(series, test_split, model, name, n_val, timestamps, path) -> None:
+def plot(nights: dict[str, Night], w: Windows, models: dict[str, object], path: Path) -> None:
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    X, _, idx = test_split
-    pred = np.clip(np.rint(predict_all(model, X)), 0, None)
-    fig, axes = plt.subplots(len(HORIZONS), 1, figsize=(12, 8), sharex=True)
+    night = w.night[0]
+    mask = np.array([n == night for n in w.night])
+    sub = Windows(w.X[mask], w.y[mask], [a for a, m in zip(w.at, mask) if m], w.T[mask],
+                  [night] * int(mask.sum()), w.index[mask])
+    n = nights[night]
+    fig, axes = plt.subplots(len(HORIZONS), 1, figsize=(13, 8), sharex=True)
+    colors = ["#c62828", "#1f77b4"]
     for k, (ax, h) in enumerate(zip(axes, HORIZONS)):
-        ax.plot(timestamps.iloc[n_val:], series[n_val:], color="0.4", lw=1, label="aktual")
-        ax.plot(timestamps.iloc[idx + h], pred[:, k], color="#c62828", lw=1.2, label=f"prediksi {h} menit")
+        ax.plot(n.times, n.values, color="0.5", lw=0.8, label="aktual")
+        for color, (name, model) in zip(colors, models.items()):
+            pred = np.clip(np.rint(predict_all(model, sub)), 0, None)
+            ax.plot([n.times[i + h] for i in sub.index], pred[:, k], color=color, lw=1, label=f"{name}, {h} menit")
         ax.set_ylabel("orang")
         ax.legend(loc="upper right", fontsize=8)
-    axes[0].set_title(f"Data test: {name}")
+    axes[0].set_title(f"Malam test {night}")
     fig.autofmt_xdate()
     fig.tight_layout()
     fig.savefig(path, dpi=120)
