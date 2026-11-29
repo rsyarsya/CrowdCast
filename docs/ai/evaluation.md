@@ -225,11 +225,3 @@ Uji coba singkat pada 27 November 2026 masih memakai moving average 5 menit deng
 | Fallback | Bila file model tidak ada, dipakai moving average 10 menit |
 | Batasan | Hanya cocok untuk kamera dan ROI ini. Tidak tahu hari dalam minggu atau cuaca. Perlu 30 menit riwayat tanpa celah |
 
-## Keterbatasan dan Pekerjaan Lanjutan
-
-- **Undercount.** Hitungan rata-rata 15% di bawah label, terutama saat ramai. Karena threshold diambil dari data pipeline itu sendiri, status tetap konsisten, tetapi angka absolut di dashboard lebih rendah dari kenyataan.
-- **Label satu malam.** Ke-42 frame berlabel berasal dari satu malam dan diklik satu orang. Variasi antar-pelabel belum diukur. Klik cenderung jatuh di badan, sekitar 23% tinggi tubuh di atas kaki. Pencocokan memakai kotak yang diperbesar 15% agar tetap adil.
-- **Hari dan cuaca.** Malam akhir pekan jauh lebih ramai, tetapi model tidak diberi informasi hari. Dengan lebih banyak malam per hari dalam minggu, fitur hari bisa ditambahkan.
-- **Data sedikit.** Hanya 5 malam dari satu kamera. Hasil uji berasal dari satu malam saja.
-- **Melatih ulang dari database belum tersedia.** Riwayat di database sekarang berasal dari replay dan backfill yang waktunya digeser, jadi jamnya tidak sesuai jam video. Skrip latih ulang dari database baru berguna setelah ada kamera dengan jam asli. Untuk sekarang pelatihan memakai `phase5_forecast.py` dari dataset eksperimen.
-- **Privasi.** Video adalah siaran publik. Sistem hanya menyimpan jumlah orang, tidak menyimpan identitas atau gambar orang.
