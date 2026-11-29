@@ -1,23 +1,28 @@
-"""Build the full-recording dataset and derive crowd status thresholds.
+"""Build the multi-night dataset and derive crowd status thresholds.
 
 Run from the backend folder:
-    .\\.venv\\Scripts\\python.exe experiments\\phase3_dataset.py extract --chunk 0
+    .\\.venv\\Scripts\\python.exe experiments\\phase3_dataset.py extract
     .\\.venv\\Scripts\\python.exe experiments\\phase3_dataset.py build
 
-`extract --chunk K` : detects people in one 30-minute chunk of the video and saves
-                      the boxes to outputs/phase3/detections/chunk_KK.csv.gz.
-                      Finished chunks are skipped, so a crash only loses one chunk.
-                      Run every chunk (see `extract --list`) before `build`.
-`build`             : runs CountingPipeline over all saved detections (no GPU),
-                      writes the per-minute dataset for forecasting, derives
-                      thresholds from percentiles, and compares status flicker
-                      with and without margin and dwell time.
+Every video in data/videos is one night. Its start time is the date in the file
+name (kabukicho_night_2026-08-25_720p.mp4) plus --start-time, which matches the
+clock overlay of the recordings (18:00 JST).
+
+`extract` : detects people in 30-minute chunks of each video and saves the boxes
+            to outputs/phase3/detections/<config>/<video>/chunk_KK.csv.gz.
+            Finished chunks are skipped, so a crash only loses one chunk and
+            running it again resumes. `--videos` and `--chunk` limit the work.
+`build`   : runs CountingPipeline over the saved detections of every night (no
+            GPU), writes the per-minute dataset with a `night` column, derives
+            thresholds from percentiles over all nights, and compares status
+            flicker with and without margin and dwell time.
 """
 
 from __future__ import annotations
 
 import argparse
 import gzip
+import re
 import sys
 import time
 from datetime import datetime
@@ -40,11 +45,34 @@ from app.services.vision.roi import Roi  # noqa: E402
 from app.services.vision.types import Box  # noqa: E402
 
 OUT_DIR = BACKEND_DIR / "experiments" / "outputs" / "phase3"
-DET_DIR = OUT_DIR / "detections"
+DET_ROOT = OUT_DIR / "detections"
 ROI_DIR = BACKEND_DIR / "experiments" / "configs" / "roi"
-VIDEO = next((BACKEND_DIR / "data" / "videos").glob("*.mp4"), None)
-VIDEO_START = "2026-08-25T18:00:00+09:00"
+VIDEO_DIR = BACKEND_DIR / "data" / "videos"
 CHUNK_MINUTES = 30
+
+
+def config_tag(args: argparse.Namespace) -> str:
+    return f"{Path(args.model).stem}_{args.imgsz}_{args.tiles}_conf{args.conf:g}"
+
+
+def det_dir(video: Path, args: argparse.Namespace) -> Path:
+    return DET_ROOT / config_tag(args) / video.stem
+
+
+def video_start(video: Path, start_time: str) -> datetime:
+    found = re.search(r"\d{4}-\d{2}-\d{2}", video.stem)
+    if found is None:
+        raise SystemExit(f"No date in the file name {video.name}")
+    return datetime.fromisoformat(f"{found.group()}T{start_time}")
+
+
+def selected_videos(args: argparse.Namespace) -> list[Path]:
+    videos = sorted(VIDEO_DIR.glob("*.mp4"))
+    if args.videos:
+        videos = [v for v in videos if any(key in v.name for key in args.videos)]
+    if not videos:
+        raise SystemExit(f"No matching videos in {VIDEO_DIR}")
+    return videos
 
 
 def video_info(path: Path) -> tuple[float, int, int, int]:
@@ -62,25 +90,32 @@ def video_info(path: Path) -> tuple[float, int, int, int]:
 
 
 def extract(args: argparse.Namespace) -> None:
+    from phase1_detect import load_model
+
+    model = None
+    for video in selected_videos(args):
+        fps, total, _, _ = video_info(video)
+        chunk_frames = int(CHUNK_MINUTES * 60 * fps)
+        n_chunks = -(-total // chunk_frames)
+        if args.list:
+            print(f"{video.name}: {n_chunks} chunks")
+            continue
+        for chunk in [args.chunk] if args.chunk is not None else range(n_chunks):
+            out = det_dir(video, args) / f"chunk_{chunk:02d}.csv.gz"
+            if out.exists():
+                continue
+            model = model or load_model(args.model)
+            extract_chunk(model, video, fps, total, chunk, chunk_frames, out, args)
+
+
+def extract_chunk(model, video: Path, fps: float, total: int, chunk: int, chunk_frames: int, out: Path, args) -> None:
     import cv2
-    from phase1_detect import load_model, run_detector
+    from phase1_detect import run_detector
 
-    fps, total, _, _ = video_info(args.video)
-    chunk_frames = int(CHUNK_MINUTES * 60 * fps)
-    n_chunks = -(-total // chunk_frames)
-    if args.list:
-        print(n_chunks)
-        return
-    out = DET_DIR / f"chunk_{args.chunk:02d}.csv.gz"
-    if out.exists():
-        print(f"chunk {args.chunk}: already done")
-        return
-
-    first, last = args.chunk * chunk_frames, min(total, (args.chunk + 1) * chunk_frames)
+    first, last = chunk * chunk_frames, min(total, (chunk + 1) * chunk_frames)
     step = max(1, round(fps / args.rate))
-    cap = cv2.VideoCapture(str(args.video))
+    cap = cv2.VideoCapture(str(video))
     cap.set(cv2.CAP_PROP_POS_FRAMES, first)
-    model = load_model(args.model)
     rows, index, n, start = [], first, 0, time.perf_counter()
     while index < last:
         ok, frame = cap.read()
@@ -96,18 +131,18 @@ def extract(args: argparse.Namespace) -> None:
         index += step
     cap.release()
 
-    DET_DIR.mkdir(parents=True, exist_ok=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")
     with gzip.open(tmp, "wt", encoding="utf-8") as f:
         f.write("frame,x1,y1,x2,y2,score\n" + "\n".join(rows) + "\n")
     tmp.replace(out)  # only complete files get the final name
-    print(f"chunk {args.chunk}: {n} samples in {time.perf_counter() - start:.0f}s")
+    print(f"{video.stem} chunk {chunk}: {n} samples in {time.perf_counter() - start:.0f}s", flush=True)
 
 
-def load_samples() -> list[tuple[int, list[Box]]]:
-    files = sorted(DET_DIR.glob("chunk_*.csv.gz"))
+def load_samples(directory: Path) -> list[tuple[int, list[Box]]]:
+    files = sorted(directory.glob("chunk_*.csv.gz"))
     if not files:
-        raise SystemExit("No detections yet. Run extract first.")
+        raise SystemExit(f"No detections in {directory}. Run extract first.")
     df = pd.concat(pd.read_csv(f) for f in files).sort_values("frame", kind="stable")
     samples = []
     for frame, group in df.groupby("frame", sort=True):
@@ -116,8 +151,7 @@ def load_samples() -> list[tuple[int, list[Box]]]:
     return samples
 
 
-def run(samples, fps, w, h, roi, th, dwell_s, window_s):
-    start = datetime.fromisoformat(VIDEO_START)
+def run(samples, fps, w, h, roi, th, dwell_s, window_s, start):
     pipe = CountingPipeline(th, roi=roi, smoothing_window_s=window_s, interval_s=60, status_dwell_s=dwell_s)
     live, records = [], []
     for index, boxes in samples:
@@ -134,18 +168,44 @@ def run(samples, fps, w, h, roi, th, dwell_s, window_s):
     return live_df, minutes
 
 
+def run_nights(nights, roi, th, dwell_s, window_s) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Each night gets its own pipeline so smoothing never spans two recordings."""
+    lives, minutes = [], []
+    for night, (samples, fps, w, h, start) in nights.items():
+        live, minute = run(samples, fps, w, h, roi, th, dwell_s, window_s, start)
+        lives.append(live.assign(night=night))
+        minutes.append(minute.assign(night=night))
+    return pd.concat(lives, ignore_index=True), pd.concat(minutes, ignore_index=True)
+
+
 def changes(series: pd.Series) -> int:
     return int((series != series.shift()).sum() - 1)
 
 
+def changes_per_night(df: pd.DataFrame, column: str) -> int:
+    return sum(changes(group[column]) for _, group in df.groupby("night"))
+
+
+def hysteresis_per_night(minutes: pd.DataFrame, th: StatusThresholds) -> pd.Series:
+    statuses = []
+    for _, group in minutes.groupby("night", sort=False):
+        clf = HysteresisClassifier(th)
+        statuses.extend(clf.update(c) for c in group.people_count)
+    return pd.Series(statuses, index=minutes.index)
+
+
 def build(args: argparse.Namespace) -> None:
-    fps, _, w, h = video_info(args.video)
     roi = Roi.from_json((ROI_DIR / f"{args.camera}.json").read_text())
-    samples = load_samples()
-    print(f"{len(samples)} samples, {len(samples) / args.rate / 3600:.1f} h of video")
+    nights = {}
+    for video in selected_videos(args):
+        fps, _, w, h = video_info(video)
+        start = video_start(video, args.start_time)
+        samples = load_samples(det_dir(video, args))
+        nights[start.date().isoformat()] = (samples, fps, w, h, start)
+        print(f"{video.name}: {len(samples)} samples, {len(samples) / args.rate / 3600:.1f} h from {start}")
 
     # Thresholds only depend on the per-minute counts, not on the classifier settings.
-    _, minutes = run(samples, fps, w, h, roi, StatusThresholds(1, 2), 0, args.window)
+    _, minutes = run_nights(nights, roi, StatusThresholds(1, 2), 0, args.window)
     th = thresholds_from_percentiles(minutes.people_count.tolist(), args.low_pct, args.high_pct, args.margin)
     print(f"Per-minute counts: min={minutes.people_count.min()} median={minutes.people_count.median():g} "
           f"max={minutes.people_count.max()}")
@@ -162,53 +222,53 @@ def build(args: argparse.Namespace) -> None:
     }
     rows = []
     for name, (variant, dwell) in variants.items():
-        live, _ = run(samples, fps, w, h, roi, variant, dwell, args.window)
-        clf = HysteresisClassifier(variant)
-        minute_status = pd.Series([clf.update(c) for c in minutes.people_count])
+        live, _ = run_nights(nights, roi, variant, dwell, args.window)
+        hours = len(live) / args.rate / 3600
         rows.append({
             "variant": name,
-            "live_changes": changes(live.status),
-            "live_changes_per_hour": changes(live.status) / (len(live) / args.rate / 3600),
-            "minute_changes": changes(minute_status),
+            "live_changes": changes_per_night(live, "status"),
+            "live_changes_per_hour": changes_per_night(live, "status") / hours,
+            "minute_changes": changes_per_night(
+                minutes.assign(status=hysteresis_per_night(minutes, variant)), "status"
+            ),
             **{f"share_{s}": (live.status == s).mean() for s in ("Sepi", "Normal", "Ramai")},
         })
-        if dwell:
-            final_live = live
     report = pd.DataFrame(rows)
 
-    clf = HysteresisClassifier(th)
-    minutes["crowd_status"] = [clf.update(c) for c in minutes.people_count]
+    minutes["crowd_status"] = hysteresis_per_night(minutes, th)
     minutes.insert(0, "camera_id", args.camera)
+    minutes = minutes[["camera_id", "night", "timestamp", "people_count", "n_samples", "crowd_status"]]
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     minutes.to_csv(OUT_DIR / f"{args.camera}_minutes.csv", index=False)
     report.to_csv(OUT_DIR / f"{args.camera}_flicker.csv", index=False, float_format="%.3f")
-    plot(final_live, minutes, th, OUT_DIR / f"{args.camera}_full.png", args)
+    plot(minutes, nights, th, OUT_DIR / f"{args.camera}_nights.png", args)
+    print(minutes.groupby("night").people_count.agg(["count", "mean", "median", "max"]).to_string())
     print(report.to_string(index=False, float_format=lambda v: f"{v:.2f}"))
     print(f"Saved per-minute dataset ({len(minutes)} rows), report, and plot to {OUT_DIR}")
 
 
-def plot(live, minutes, th, path, args) -> None:
+def plot(minutes, nights, th, path, args) -> None:
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    fig, (ax, ax2) = plt.subplots(2, 1, figsize=(14, 7), sharex=True, height_ratios=[3, 1])
-    top = max(minutes.people_count.max(), th.ramai_from) * 1.2
+    fig, ax = plt.subplots(figsize=(14, 6))
+    top = max(minutes.people_count.max(), th.ramai_from) * 1.1
     ax.axhspan(0, th.normal_from, color="#9ad1d4", alpha=0.25, label="Sepi")
     ax.axhspan(th.normal_from, th.ramai_from, color="#b39ddb", alpha=0.25, label="Normal")
     ax.axhspan(th.ramai_from, top, color="#f48fb1", alpha=0.25, label="Ramai")
-    ax.plot(minutes.timestamp, minutes.people_count, color="#c62828", lw=1, label="record / menit")
+    for night, group in minutes.groupby("night"):
+        start = nights[night][4]
+        hours = (pd.to_datetime(group.timestamp) - pd.Timestamp(start)).dt.total_seconds() / 3600
+        ax.plot(hours, group.people_count.rolling(10, min_periods=1).mean(), lw=1.2, label=night)
+    ticks = range(0, 13)
+    ax.set_xticks(list(ticks), [f"{(18 + t) % 24:02d}:00" for t in ticks])
     ax.set_ylim(0, top)
-    ax.set_ylabel("jumlah orang")
+    ax.set_ylabel("jumlah orang (rata-rata 10 menit)")
     ax.legend(loc="upper right", ncol=4, fontsize=8)
-    ax.set_title(f"{args.camera}: seluruh rekaman, threshold p{args.low_pct:g}/p{args.high_pct:g} = "
-                 f"{th.normal_from:g}/{th.ramai_from:g}, margin {th.margin:g}, dwell {args.dwell:g}s")
-    level = live.status.map({"Sepi": 0, "Normal": 1, "Ramai": 2})
-    ax2.step(live.timestamp, level, where="post", color="#1f4e79", lw=0.8)
-    ax2.set_yticks([0, 1, 2], ["Sepi", "Normal", "Ramai"])
-    ax2.set_ylabel("status live")
-    fig.autofmt_xdate()
+    ax.set_title(f"{args.camera}: {len(nights)} malam, threshold p{args.low_pct:g}/p{args.high_pct:g} = "
+                 f"{th.normal_from:g}/{th.ramai_from:g}, config {config_tag(args)}")
     fig.tight_layout()
     fig.savefig(path, dpi=120)
     plt.close(fig)
@@ -218,27 +278,27 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="cmd", required=True)
     ext = sub.add_parser("extract")
-    ext.add_argument("--chunk", type=int, default=0)
-    ext.add_argument("--list", action="store_true", help="Print the number of chunks and exit")
-    ext.add_argument("--rate", type=float, default=1, help="Detection samples per second")
-    ext.add_argument("--model", default="yolo11n.pt")
-    ext.add_argument("--imgsz", type=int, default=960)
-    ext.add_argument("--tiles", default="2x2")
-    ext.add_argument("--conf", type=float, default=0.15)
+    ext.add_argument("--chunk", type=int, help="Only this chunk of each video")
+    ext.add_argument("--list", action="store_true", help="Print the number of chunks per video and exit")
     ext.add_argument("--overlap", type=float, default=0.2)
     ext.add_argument("--full-imgsz", type=int, default=960)
 
     bld = sub.add_parser("build")
     bld.add_argument("--camera", default="kabukicho")
-    bld.add_argument("--rate", type=float, default=1, help="Must match extract --rate")
     bld.add_argument("--window", type=float, default=5, help="Rolling median window in seconds")
     bld.add_argument("--low-pct", type=float, default=25)
     bld.add_argument("--high-pct", type=float, default=75)
     bld.add_argument("--margin", type=float, default=0)
     bld.add_argument("--dwell", type=float, default=30)
+    bld.add_argument("--start-time", default="18:00:00+09:00", help="Recording start time of every night")
 
     for p in (ext, bld):
-        p.add_argument("--video", type=Path, default=VIDEO)
+        p.add_argument("--videos", nargs="+", help="Only videos whose name contains one of these, e.g. 08-25")
+        p.add_argument("--rate", type=float, default=1, help="Detection samples per second")
+        p.add_argument("--model", default="yolo11s.pt")
+        p.add_argument("--imgsz", type=int, default=1280)
+        p.add_argument("--tiles", default="none")
+        p.add_argument("--conf", type=float, default=0.10)
     args = parser.parse_args()
     extract(args) if args.cmd == "extract" else build(args)
 

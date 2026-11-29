@@ -93,3 +93,30 @@ def test_worker_sends_forecasts_after_each_minute_record():
         (minute(1), 5, 8), (minute(1), 15, 8), (minute(1), 30, 8),
     ]
     assert worker.stats.predictions_sent == 6
+
+
+def test_runner_passes_scene_time_to_the_forecaster():
+    seen = []
+
+    class Recorder(MovingAverageForecaster):
+        def predict(self, history, at=None):
+            seen.append(at)
+            return super().predict(history, at)
+
+    shift = timedelta(hours=-10)
+    runner = ForecastRunner(Recorder(1), TH, scene_time=lambda ts: ts + shift)
+    runner.on_record(minute(0), 3)
+    runner.on_record(minute(1), 3)
+    assert seen == [minute(0) + shift, minute(1) + shift]
+
+
+def test_scene_clock_follows_the_video_position():
+    from app.worker.__main__ import scene_clock
+
+    source = SimpleNamespace(position=30 * 60 * 30, fps=30.0)  # 30 minutes into the video
+    jst = timezone(timedelta(hours=9))
+    at = scene_clock(source, datetime(2026, 8, 25, 18, 0, tzinfo=jst), "Asia/Jakarta")
+    now = datetime.now(timezone.utc)
+    assert abs(at(now) - datetime(2026, 8, 25, 18, 30, tzinfo=jst)) < timedelta(seconds=5)
+    live = scene_clock(source, None, "Asia/Jakarta")
+    assert live(T0).utcoffset() == timedelta(hours=7)

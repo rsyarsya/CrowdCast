@@ -81,3 +81,88 @@ def test_gru_save_and_load(tmp_path: Path):
     model.save(tmp_path / "CAM-02.pt")
     loaded = load_forecaster(tmp_path / "CAM-02.pt")
     assert loaded.predict(list(series[:10])) == pytest.approx(model.predict(list(series[:10])))
+
+
+def night(start, values):
+    from datetime import timedelta
+
+    return values, [start + timedelta(minutes=i) for i in range(len(values))]
+
+
+def test_profile_predicts_the_typical_level_at_the_target_time(tmp_path: Path):
+    pytest.importorskip("numpy")
+    from datetime import datetime, timedelta, timezone
+
+    from app.services.forecast.profile import ProfileForecaster
+
+    jst = timezone(timedelta(hours=9))
+    values = [10.0] * 60 + [20.0] * 60  # 18:00-19:00 quiet, 19:00-20:00 busy
+    nights = [night(datetime(2026, 8, d, 18, tzinfo=jst), values) for d in (21, 22)]
+    model = ProfileForecaster.fit(nights, bin_minutes=10, window=5, adjust=False)
+    at = datetime(2026, 8, 27, 18, 50, tzinfo=jst)
+    pred = model.predict([10.0] * 5, at)
+    assert pred[5] == 10.0 and pred[15] == 20.0 and pred[30] == 20.0
+    assert model.predict([10.0] * 5, datetime(2026, 8, 27, 12, 0, tzinfo=jst)) == {h: 10.0 for h in HORIZONS}
+    with pytest.raises(ValueError):
+        model.predict([10.0] * 5)
+
+    path = tmp_path / "CAM-02.json"
+    model.save(path)
+    assert load_forecaster(path).predict([10.0] * 5, at) == pred
+
+
+def test_profile_adjustment_carries_over_a_busier_night():
+    pytest.importorskip("numpy")
+    from datetime import datetime, timedelta, timezone
+
+    from app.services.forecast.profile import ProfileForecaster
+
+    jst = timezone(timedelta(hours=9))
+    base = [10.0] * 120
+    nights = [night(datetime(2026, 8, 21, 18, tzinfo=jst), [v + 4 for v in base]),
+              night(datetime(2026, 8, 22, 18, tzinfo=jst), [v - 4 for v in base])]
+    model = ProfileForecaster.fit(nights, bin_minutes=10, window=5, adjust=True)
+    assert all(a == pytest.approx(1.0) for a in model.alpha.values())
+    pred = model.predict([16.0] * 5, datetime(2026, 8, 27, 18, 30, tzinfo=jst))
+    assert pred[5] == pytest.approx(16.0)
+
+
+def test_linear_with_time_features_roundtrip(tmp_path: Path):
+    np = pytest.importorskip("numpy")
+    from datetime import datetime, timedelta, timezone
+
+    X = np.random.default_rng(0).uniform(0, 10, (200, 3))
+    times = np.random.default_rng(1).uniform(-1, 1, (200, 2))
+    y = np.stack([X[:, -1] + 2 * times[:, 0]] * len(HORIZONS), axis=1)
+    model = LinearLagForecaster.fit_windows(X, y, ridge=1e-6, times=times)
+    assert model.time_features and model.name == "linear_lag3_time"
+    at = datetime(2026, 8, 27, 21, 0, tzinfo=timezone(timedelta(hours=9)))
+    with pytest.raises(ValueError):
+        model.predict([1, 2, 3])
+    path = tmp_path / "CAM-02.json"
+    model.save(path)
+    assert load_forecaster(path).predict([1, 2, 3], at) == pytest.approx(model.predict([1, 2, 3], at))
+
+
+def test_gru_with_time_features_save_and_load(tmp_path: Path):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("torch")
+    from datetime import datetime, timedelta, timezone
+
+    from app.services.forecast.gru import GruForecaster, step_times
+
+    jst = timezone(timedelta(hours=9))
+    start = datetime(2026, 8, 21, 18, tzinfo=jst)
+    series = np.sin(np.arange(300) / 10) * 5 + 10
+    idx = range(10, 250)
+    X = np.stack([series[i - 10 : i] for i in idx])
+    y = np.stack([[series[i - 1 + h] for h in HORIZONS] for i in idx])
+    T = np.stack([step_times(start + timedelta(minutes=i - 1), 10) for i in idx])
+    model = GruForecaster.fit(X[:200], y[:200], X[200:], y[200:], 10.0, 3.0, epochs=5,
+                              T_train=T[:200], T_val=T[200:])
+    path = tmp_path / "CAM-02.pt"
+    model.save(path)
+    loaded = load_forecaster(path)
+    at = start + timedelta(minutes=9)
+    assert loaded.name.endswith("_time")
+    assert loaded.predict(list(series[:10]), at) == pytest.approx(model.predict(list(series[:10]), at))
