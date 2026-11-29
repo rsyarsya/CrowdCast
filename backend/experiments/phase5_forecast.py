@@ -7,7 +7,9 @@ The data is split by night: models learn from the --train nights, the --val
 night chooses the model and its settings, and the --test night, which no model
 has seen, gives the final numbers. Windows never cross from one night into the
 next. The model with the lowest mean validation MAE is saved to
-data/models/forecast/<camera>.json or .pt for the vision worker.
+data/models/forecast/<camera>.json or .pt for the vision worker, unless
+--choose names another candidate (for example a simpler model that is about
+as accurate).
 
 Time-aware models (profile, *_time) also get the local clock time of the
 scene, so they can learn that some hours of the night are busier than others.
@@ -119,6 +121,7 @@ def main() -> None:
     parser.add_argument("--ramai", type=float, required=True, help="Camera threshold_ramai")
     parser.add_argument("--seeds", type=int, default=5, help="GRU training runs averaged in the report")
     parser.add_argument("--no-gru", action="store_true")
+    parser.add_argument("--choose", help="Save this candidate instead of the best one, e.g. linear_ridge1000")
     args = parser.parse_args()
 
     nights = load_nights(args.dataset)
@@ -175,6 +178,11 @@ def main() -> None:
         best_name = seeds.sort_values("mae_mean").iloc[0]["model"]
     else:
         best_name = best_family
+    print(f"Best on validation: {best_name}")
+    if args.choose:
+        if args.choose not in models:
+            raise SystemExit(f"Unknown candidate {args.choose}; choose from {', '.join(models)}")
+        best_name = args.choose
     best_model = models[best_name]
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -197,7 +205,7 @@ def main() -> None:
         path.write_text('{"type": "naive"}', encoding="utf-8")
     else:
         best_model.save(path)
-    print(f"\nChosen on validation: {best_name} -> {path}")
+    print(f"\nSaved {best_name} -> {path}")
     plot(nights, splits["test"], {best_name: best_model, "naive": candidates["naive"]},
          OUT_DIR / "forecast_test.png")
 
