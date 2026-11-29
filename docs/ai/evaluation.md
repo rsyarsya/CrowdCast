@@ -9,7 +9,7 @@ Dokumen ini merangkum cara komponen AI CrowdCast diuji, angka yang didapat, dan 
 | Deteksi orang | YOLO pretrained, dibandingkan dengan label | Mall Dataset: MAE 3,63 orang per frame (sekitar 31 orang per frame). Kamera Kabukicho: MAE 1,71 |
 | Hitungan dalam ROI | 42 frame Kabukicho dihitung manual | MAE 1,71, bias −1,43, precision 84,2%, recall 80,8% |
 | Status Sepi/Normal/Ramai | Threshold persentil 25/75 dari 5 malam | Normal ≥ 6, Ramai ≥ 14; status cocok dengan label pada 83,3% frame |
-| Prediksi 5/15/30 menit | Ridge 30 lag, dilatih 3 malam, diuji pada malam lain | MAE uji 1,82 / 2,06 / 2,06 orang; status benar 75 sampai 79% |
+| Prediksi 5/15/30 menit | Ridge 30 lag, dilatih 3 malam, diuji pada malam lain | MAE uji 1,82 / 2,06 / 2,06 orang; status benar 75 sampai 79%. Live 2,5 jam: MAE 2,31 / 2,65 / 2,76 |
 
 Semua model memakai bobot pretrained (COCO). Tidak ada fine-tuning detector, karena data berlabel yang tersedia hanya cukup untuk evaluasi.
 
@@ -200,7 +200,25 @@ Prediksi yang disimpan worker dibandingkan dengan record aktual pada `target_tim
 - endpoint `GET /api/v1/cameras/{camera_id}/predictions/accuracy`;
 - skrip `app.scripts.evaluate_predictions`.
 
-Uji coba singkat pada 27 November 2026 masih memakai moving average 5 menit dengan detector lama. Hasilnya MAE 2,33 untuk horizon 5 menit dan status benar 66,7%, tetapi hanya dari 6 sampel. Angka ini baru membuktikan bahwa jalur evaluasinya berfungsi, belum mengukur kualitas model. Evaluasi live yang berarti butuh beberapa jam worker berjalan dengan model ridge.
+Pada 29 November 2026 worker dijalankan 2,5 jam (19:42 sampai 22:11 WIB) dengan detector dan model ridge terpilih. Worker memutar rekaman malam 27 Agustus mulai pukul 23:00 JST, jadi data yang dilihat berasal dari jam 23:00 sampai 01:30 video.
+
+- **Riwayat awal:** riwayat lama di database dibuang otomatis karena jedanya lebih dari 5 menit. Prediksi pertama muncul setelah 30 menit data live terkumpul.
+- **Laju deteksi:** RAM laptop sedang sempit, sehingga deteksi berjalan 1,9 kali per detik (target 2).
+- **Data:** 149 record per menit tanpa celah, rata-rata 8,0 orang.
+
+| Model | Horizon | Sampel | MAE | RMSE | Bias | Status benar |
+|---|---|---|---|---|---|---|
+| **ridge (live)** | 5 menit | 116 | **2,31** | 2,85 | +0,47 | 79,3% |
+| **ridge (live)** | 15 menit | 106 | **2,65** | 3,19 | +0,73 | 72,6% |
+| **ridge (live)** | 30 menit | 91 | **2,76** | 3,34 | +1,09 | 68,1% |
+| moving average 10 | 5 / 15 / 30 menit | 115 / 105 / 90 | 2,37 / 2,81 / 2,93 | | +0,37 / +0,96 / +1,49 | |
+| naive | 5 / 15 / 30 menit | 115 / 105 / 90 | 2,69 / 3,02 / 3,68 | | +0,18 / +0,81 / +1,63 | |
+
+Baris moving average dan naive dihitung dari record live yang sama sebagai pembanding. Sel yang kosong tidak dihitung.
+
+- **Ridge tetap paling baik** di ketiga horizon, sama seperti di evaluasi offline.
+- **MAE live lebih tinggi daripada offline** (1,82 / 2,06 / 2,06 orang). Rentang 23:00 sampai 01:30 adalah saat keramaian turun tajam, sementara offline dihitung atas satu malam penuh. Hitungan live juga berasal dari deteksi ulang, bukan dari dataset yang sama.
+- **Bias positif yang membesar di horizon panjang** artinya model terlambat mengikuti penurunan. Model belum tahu bahwa malam biasa sepi setelah tengah malam.
 
 ## Kartu Model
 
