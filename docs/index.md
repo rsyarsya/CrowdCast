@@ -179,6 +179,13 @@ Dokumentasi Week 5 memuat penetapan arsitektur teknologi (FastAPI, Next.js, Post
 
 Dokumentasi Week 6 mencatat scaffold frontend, perbaikan pengujian Vitest, dan CI backend/frontend beserta hasil verifikasi. Status PR dan batas pengujian dicatat pada laporan; integrasi monitoring, AI, database, dan cloud masih memerlukan pekerjaan lanjutan.
 
+### Komponen AI
+
+- [Evaluasi Komponen AI](ai/evaluation.html)
+- [Menjalankan Komponen AI](ai/running.html)
+
+Evaluasi deteksi, hitungan, status, dan prediksi pada rekaman lima malam kamera Kabukicho, beserta panduan demo dan pelatihan ulang.
+
 ## Gantt Chart
 
 Jadwal berikut merupakan baseline 12 pertemuan yang dapat disesuaikan dengan hasil evaluasi setiap iterasi. Simbol **●** menandai pertemuan aktif untuk kegiatan tersebut, bukan kegiatan yang sudah selesai.
