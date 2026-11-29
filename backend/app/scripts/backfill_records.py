@@ -41,11 +41,13 @@ class MinuteRow:
     people_count: int
 
 
-def read_minutes(path: Path) -> list[MinuteRow]:
+def read_minutes(path: Path, night: str | None = None) -> list[MinuteRow]:
+    """Rows of the CSV; with `night`, only that night of a multi-night dataset."""
     with path.open(encoding="utf-8", newline="") as f:
         rows = [
             MinuteRow(datetime.fromisoformat(row["timestamp"]), int(row["people_count"]))
             for row in csv.DictReader(f)
+            if night is None or row.get("night") == night
         ]
     if not rows:
         raise ValueError(f"{path} has no rows")
@@ -96,6 +98,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--camera", required=True, help="Public camera id, e.g. CAM-02")
     parser.add_argument("--csv", type=Path, required=True, help="Per-minute CSV (relative to backend/)")
     parser.add_argument("--end", type=datetime.fromisoformat, help="ISO time the history should end at")
+    parser.add_argument("--night", help="Only this night of a multi-night CSV, e.g. 2026-08-27")
     parser.add_argument(
         "--replace",
         action="store_true",
@@ -110,7 +113,7 @@ async def main() -> None:
     end = args.end or datetime.now(timezone.utc)
     if end.tzinfo is None:
         raise SystemExit("--end must include a timezone offset")
-    rows = shift_to_end(read_minutes(path), end)
+    rows = shift_to_end(read_minutes(path, args.night), end)
     engine = create_engine(get_settings())
     try:
         async with create_sessionmaker(engine)() as session:

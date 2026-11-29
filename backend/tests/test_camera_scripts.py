@@ -80,3 +80,18 @@ async def test_backfill_requires_registered_camera(db_session: AsyncSession, tmp
     rows = read_minutes(write_csv(tmp_path / "m.csv"))
     with pytest.raises(LookupError):
         await backfill(db_session, "CAM-99", rows)
+
+
+def test_read_minutes_can_pick_one_night(tmp_path: Path) -> None:
+    path = tmp_path / "nights.csv"
+    path.write_text(
+        "night,timestamp,people_count\n"
+        "2026-08-21,2026-08-21T18:00:00+09:00,5\n"
+        "2026-08-27,2026-08-27T18:00:00+09:00,7\n"
+        "2026-08-27,2026-08-27T18:01:00+09:00,8\n",
+        encoding="utf-8",
+    )
+    assert [r.people_count for r in read_minutes(path, "2026-08-27")] == [7, 8]
+    assert len(read_minutes(path)) == 3
+    with pytest.raises(ValueError):
+        read_minutes(path, "2026-08-30")
