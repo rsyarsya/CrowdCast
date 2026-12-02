@@ -18,25 +18,26 @@ export default function CameraInfo({
 }: CameraInfoProps) {
   const readableTimestamp = new Intl.DateTimeFormat("id-ID", {
     dateStyle: "medium",
-    timeStyle: "medium",
+    timeStyle: "short",
     timeZone: "Asia/Jakarta",
   }).format(new Date(timestamp));
 
   return (
-    <div className={styles.card}>
-      <span className={styles.label}>Identitas Kamera</span>
+    <dl className={styles.details}>
       <div className={styles.row}>
-        <span className={styles.key}>ID Kamera</span>
-        <span className={styles.value}>{camera_id}</span>
+        <dt className={styles.key}>Lokasi</dt>
+        <dd className={styles.value}>{location}</dd>
       </div>
       <div className={styles.row}>
-        <span className={styles.key}>Lokasi</span>
-        <span className={styles.value}>{location}</span>
+        <dt className={styles.key}>ID kamera</dt>
+        <dd className={styles.value}>{camera_id}</dd>
       </div>
       <div className={styles.row}>
-        <span className={styles.key}>Waktu Pengamatan (WIB)</span>
-        <span className={styles.value}>{readableTimestamp}</span>
+        <dt className={styles.key}>Terakhir diukur</dt>
+        <dd className={styles.value}>
+          <time dateTime={timestamp}>{readableTimestamp} WIB</time>
+        </dd>
       </div>
-    </div>
+    </dl>
   );
 }

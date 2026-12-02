@@ -15,11 +15,11 @@ export default function Home() {
       }}
     >
       <h1 style={{ fontSize: "2rem" }}>CrowdCast</h1>
-      <p style={{ maxWidth: "40rem", color: "var(--purple-200)" }}>
+      <p style={{ maxWidth: "40rem", color: "var(--muted)" }}>
         Antarmuka web untuk pemantauan keramaian berbasis Computer Vision dan AI.
         Masuk dengan akun operator atau administrator untuk membuka dashboard.
       </p>
-      <Link href="/dashboard" style={{ color: "var(--purple-400)" }}>
+      <Link href="/dashboard" style={{ color: "var(--accent)" }}>
         Masuk ke Dashboard Live Monitoring
       </Link>
     </main>

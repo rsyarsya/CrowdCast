@@ -13,13 +13,13 @@ interface PredictionCardProps {
  * visible "simulasi" label for them. Pure props-in; no data fetching.
  */
 export default function PredictionCard({ predictions }: PredictionCardProps) {
-  const hasSimulation = predictions.some((p) => p.is_simulation);
+  const allSimulated = predictions.length > 0 && predictions.every((p) => p.is_simulation);
 
   return (
-    <div className={styles.card}>
+    <section className={styles.card} aria-labelledby="prediction-heading">
       <div className={styles.header}>
-        <span className={styles.label}>Prediksi Keramaian</span>
-        {hasSimulation && <span className={styles.badge}>simulasi</span>}
+        <h2 className={styles.label} id="prediction-heading">Prediksi keramaian</h2>
+        {allSimulated && <span className={styles.badge}>simulasi</span>}
       </div>
       {predictions.length === 0 ? (
         <p className={styles.empty}>Belum ada prediksi.</p>
@@ -29,15 +29,23 @@ export default function PredictionCard({ predictions }: PredictionCardProps) {
             <li
               key={p.horizon_minutes}
               className={styles.row}
-              aria-label={`Prediksi ${p.horizon_minutes} menit: ${p.predicted_count} orang, ${p.predicted_status}`}
+              aria-label={`Prediksi ${p.horizon_minutes} menit: ${p.predicted_count} orang, ${p.predicted_status}${!allSimulated && p.is_simulation ? ", simulasi" : ""}`}
             >
               <span className={styles.key}>+{p.horizon_minutes} menit</span>
-              <span className={styles.value}>{p.predicted_count}</span>
-              <span className={styles.status}>{p.predicted_status}</span>
+              <div className={styles.measurement}>
+                <span className={styles.value}>{p.predicted_count}</span>{" "}
+                <span className={styles.unit}>orang</span>
+              </div>
+              <span className={styles.status} data-status={p.predicted_status}>
+                {p.predicted_status}
+              </span>
+              {!allSimulated && p.is_simulation && (
+                <span className={styles.badge}>simulasi</span>
+              )}
             </li>
           ))}
         </ul>
       )}
-    </div>
+    </section>
   );
 }

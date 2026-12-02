@@ -1,71 +1,80 @@
 .card {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding: 1.25rem;
-  background: var(--dark-800);
-  border: 1px solid var(--slate-600);
-  border-radius: 0.75rem;
+  padding: var(--panel-padding);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 
 .header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
 }
 
 .label {
-  font-size: 0.85rem;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  color: var(--purple-200);
+  font-size: 1.0625rem;
+  font-weight: 600;
 }
 
 .badge {
-  padding: 0.1rem 0.5rem;
-  font-size: 0.7rem;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--dark-900);
-  background: var(--pink-300);
-  border-radius: 999px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0.125rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  color: var(--muted);
+  font-size: 0.75rem;
 }
 
 .list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 1.125rem 0 0;
   padding: 0;
+  border-top: 1px solid var(--border);
   list-style: none;
 }
 
 .row {
   display: grid;
-  grid-template-columns: 5rem 1fr auto;
-  align-items: baseline;
-  gap: 0.5rem;
+  gap: 0.25rem;
+  padding: 0.9rem 0.5rem 0 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.row:first-child {
+  padding-inline-start: 0;
+}
+
+.row + .row {
+  border-inline-start: 1px solid var(--border);
+}
+
+.status, .empty, .key, .unit {
+  font-size: 0.8125rem;
+  color: var(--muted);
 }
 
 .status {
-  font-size: 0.85rem;
-  color: var(--purple-200);
+  font-weight: 600;
+}
+
+.status[data-status="Normal"] {
+  color: var(--status-normal);
+}
+
+.status[data-status="Ramai"] {
+  color: var(--status-ramai);
 }
 
 .empty {
-  margin: 0;
-  font-size: 0.85rem;
-  color: var(--slate-600);
-}
-
-.key {
-  font-size: 0.75rem;
-  color: var(--slate-600);
+  margin-top: 0.85rem;
 }
 
 .value {
-  font-size: 1.25rem;
-  font-weight: 600;
-  color: var(--cyan-100);
+  font-size: clamp(1.25rem, 3vw, 1.875rem);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
