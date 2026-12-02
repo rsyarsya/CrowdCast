@@ -1,48 +1,43 @@
-/*
- * CrowdCast dark theme.
- * NOTE: This dark theme and its palette tokens are PROPOSED. The design
- * palette doc still marks these values as subject to team review, so treat
- * them as a temporary direction rather than a finalized decision.
- */
 :root {
-  /* Palette tokens (PROPOSED) */
-  --dark-900: #332b48; /* dashboard background */
-  --dark-800: #3c4059; /* surface/panel */
-  --slate-600: #4c587e; /* border/muted */
-  --purple-500: #8977c9; /* secondary accent */
-  --purple-400: #bc8dff; /* primary accent/interactive */
-  --pink-300: #fc9bd3; /* non-critical highlight */
-  --purple-200: #dabaff; /* soft highlight */
-  --cyan-100: #d4faff; /* bright info / foreground text */
-
-  /* Dark body mapping: dark background with bright high-contrast text */
-  --background: var(--dark-900);
-  --foreground: var(--cyan-100);
-
-  /*
-   * TEMPORARY ASSUMPTION pending team decision (palette doc marks status
-   * mapping TBD).
-   */
-  --status-sepi: var(--cyan-100);
-  --status-normal: var(--purple-400);
-  --status-ramai: var(--pink-300);
+  color-scheme: dark;
+  --background: #0e1318;
+  --surface: #171f28;
+  --foreground: #e6edf3;
+  --accent: #78b9ef;
+  --muted: #a7b4bf;
+  --border: #344451;
+  --control-border: #5a6d7e;
+  --brand-background: #0a1018;
+  --feedback: #ffb8aa;
+  --status-sepi: #a7b4bf;
+  --status-normal: #74c9ac;
+  --status-ramai: #f7ba62;
+  --radius: 0.625rem;
+  --panel-padding: clamp(1rem, 2.4vw, 1.75rem);
+  --page-gutter: clamp(1rem, 4vw, 3rem);
 }
 
 * {
   box-sizing: border-box;
-  padding: 0;
+}
+
+body {
+  margin: 0;
+  color: var(--foreground);
+  background: var(--background);
+  font-family: "Segoe UI", system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+h1, h2, p, dl, dd {
   margin: 0;
 }
 
-html,
-body {
-  max-width: 100vw;
-  overflow-x: hidden;
+button, input {
+  font: inherit;
 }
 
-body {
-  color: var(--foreground);
-  background: var(--background);
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
-  line-height: 1.5;
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
 }

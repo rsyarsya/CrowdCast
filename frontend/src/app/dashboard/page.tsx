@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 
 import CameraInfo from "@/components/CameraInfo";
 import CrowdStatusCard from "@/components/CrowdStatusCard";
+import DensityTrend from "@/components/DensityTrend";
 import DashboardMessage from "@/components/DashboardMessage";
 import DashboardShell from "@/components/DashboardShell";
 import PeopleCountCard from "@/components/PeopleCountCard";
@@ -21,11 +22,8 @@ import styles from "./page.module.css";
 export const dynamic = "force-dynamic";
 
 /**
- * Live Monitoring dashboard. This async Server Component is the only place that
- * fetches data, through the `@/lib/monitoring` accessors (backend API, or mock
- * data when NEXT_PUBLIC_MONITORING_SOURCE=mock). The presentational components
- * below are pure props-in. Layout follows the visual-direction hierarchy: video
- * dominant, then people count, crowd status, camera identity, and prediction.
+ * The dashboard reads monitoring data on each request through the existing
+ * API or mock accessors. Its children only render the data they receive.
  */
 function settle<T>(promise: Promise<T>): Promise<PromiseSettledResult<T>> {
   return promise.then(
@@ -63,19 +61,23 @@ export default async function DashboardPage() {
   return (
     <DashboardShell user={user}>
       <div className={styles.layout}>
-        <div className={styles.video}>
-          <VideoPanel />
-        </div>
-        <div className={styles.grid}>
-          <PeopleCountCard people_count={latest.people_count} />
-          <CrowdStatusCard crowd_status={latest.crowd_status} />
-          <CameraInfo
-            camera_id={latest.camera_id}
-            location={latest.location}
-            timestamp={latest.timestamp}
-          />
+        <div className={styles.readings}>
+          <section className={styles.summary} aria-labelledby="density-heading">
+            <h2 id="density-heading" className={styles.heading}>Ringkasan kepadatan</h2>
+            <div className={styles.metrics}>
+              <PeopleCountCard people_count={latest.people_count} />
+              <CrowdStatusCard crowd_status={latest.crowd_status} />
+            </div>
+            <CameraInfo
+              camera_id={latest.camera_id}
+              location={latest.location}
+              timestamp={latest.timestamp}
+            />
+          </section>
           <PredictionCard predictions={predictions} />
         </div>
+        <VideoPanel cameraId={latest.camera_id} location={latest.location} />
+        <DensityTrend end={latest.timestamp} />
       </div>
     </DashboardShell>
   );

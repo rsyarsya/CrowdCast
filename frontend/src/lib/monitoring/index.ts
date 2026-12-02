@@ -7,6 +7,7 @@ import type {
   MonitoringErrorCode,
   MonitoringRecord,
   Prediction,
+  TrendPoint,
 } from "./types";
 
 export type {
@@ -118,6 +119,49 @@ export async function getMonitoringSeries(
   return request<MonitoringRecord[]>(
     `${cameraPath(cameraId)}/monitoring${search}`,
   );
+}
+
+interface TrendQuery {
+  start: string;
+  end: string;
+  bucket: "5m" | "15m";
+}
+
+/** Trend points contain the average and peak for each observed bucket. */
+export async function getMonitoringTrend(
+  cameraId: string,
+  query: TrendQuery,
+): Promise<TrendPoint[]> {
+  if (isMockSource()) {
+    const start = Date.parse(query.start);
+    const end = Date.parse(query.end);
+    const duration = Number.parseInt(query.bucket, 10) * 60_000;
+    const buckets = new Map<number, number[]>();
+    for (const record of MONITORING_SERIES) {
+      const timestamp = Date.parse(record.timestamp);
+      if (record.camera_id !== cameraId || timestamp < start || timestamp >= end) continue;
+      const bucket = Math.floor(timestamp / duration) * duration;
+      const counts = buckets.get(bucket) ?? [];
+      counts.push(record.people_count);
+      buckets.set(bucket, counts);
+    }
+    return Array.from(buckets, ([timestamp, counts]) => ({
+      timestamp: new Date(timestamp).toISOString(),
+      count: counts.reduce((sum, count) => sum + count, 0) / counts.length,
+      peak: Math.max(...counts),
+    }));
+  }
+
+  const params = new URLSearchParams({ ...query });
+  const result = await request<{
+    points: { bucket_start: string; avg_count: number; max_count: number }[];
+  }>(`${cameraPath(cameraId)}/monitoring/summary?${params}`);
+
+  return result.points.map((point) => ({
+    timestamp: point.bucket_start,
+    count: point.avg_count,
+    peak: point.max_count,
+  }));
 }
 
 /** Latest prediction per horizon, ordered 5, 15, 30 minutes. */
