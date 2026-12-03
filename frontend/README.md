@@ -1,6 +1,6 @@
 # CrowdCast Frontend
 
-Scaffold antarmuka CrowdCast menggunakan **Next.js 16 (App Router)**, **React**, dan **TypeScript**. Aplikasi aktif menampilkan halaman awal, menyediakan `GET /health`, halaman login `/login`, dan dashboard `/dashboard` yang membaca data monitoring serta prediksi dari API backend. Dashboard juga menampilkan video langsung (MJPEG) dari kamera terpilih. Halaman History, UI manajemen kamera/user, dan auto-refresh angka belum diimplementasikan.
+Scaffold antarmuka CrowdCast menggunakan **Next.js 16 (App Router)**, **React**, dan **TypeScript**. Aplikasi aktif menampilkan halaman awal, menyediakan `GET /health`, halaman login `/login`, dan dashboard `/dashboard` yang membaca data monitoring serta prediksi dari API backend. Dashboard juga menampilkan video langsung (MJPEG) dari kamera terpilih, dan ringkasan kepadatan mengikuti event SSE kamera: angka live tampil tanpa refresh, dan record atau prediksi baru memuat ulang data halaman. Halaman History dan UI manajemen kamera/user belum diimplementasikan.
 
 ## Prasyarat
 
