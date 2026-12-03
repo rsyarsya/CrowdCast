@@ -1,6 +1,6 @@
-# Deploy CrowdCast ke Azure lewat Portal
+# Deploy CrowdCast ke Azure DTETI lewat Portal
 
-Panduan ini men-deploy **seluruh CrowdCast** (dashboard Next.js, API FastAPI, PostgreSQL, HTTPS, dan vision worker) ke satu VM di resource group praktikum, cukup lewat Azure Portal dan SSH. Tidak perlu Azure CLI.
+Panduan ini men-deploy dashboard Next.js, API FastAPI, PostgreSQL, dan HTTPS ke **satu VM kelompok** di Azure DTETI, cukup lewat Azure Portal dan SSH. Vision worker berjalan dari laptop ber-GPU dan mengirim data ke VM.
 
 Hasil akhirnya satu alamat HTTPS:
 
@@ -11,37 +11,43 @@ Hasil akhirnya satu alamat HTTPS:
 | `https://<domain>/api/v1/...` | API yang dipanggil dashboard dan worker |
 | `https://<domain>/health/ready` | Cek API + database |
 
-`<domain>` adalah nama DNS gratis dari Azure, misalnya `crowdcast-ugm.indonesiacentral.cloudapp.azure.com`.
+`<domain>` adalah nama DNS gratis dari Azure, misalnya `crowdcast-iup2.indonesiacentral.cloudapp.azure.com`.
 
 ```
-Browser --HTTPS--> Caddy (port 443, sertifikat Let's Encrypt otomatis)
-                     |-- /api, /docs  --> api (FastAPI) --> db (PostgreSQL)
-                     |-- lainnya      --> frontend (Next.js) --> api (jaringan internal)
-                   worker (opsional) --> api (jaringan internal)
+Laptop (GPU)                         VM Azure DTETI (Standard_B2ls_v2)
+python -m app.worker  --HTTPS-->  Caddy (443, sertifikat Let's Encrypt otomatis)
+                                    |-- /api, /docs --> api (FastAPI) --> db (PostgreSQL)
+Browser --------------HTTPS------>  |-- lainnya     --> frontend (Next.js) --> api
 ```
+
+## Ketentuan hosting DTETI
+
+Resource di luar ketentuan ini dimatikan asisten tanpa pemberitahuan:
+
+| Ketentuan | Nilai yang dipakai di panduan ini |
+|---|---|
+| Jumlah VM | **Satu** VM per kelompok, di resource group kelompok |
+| Nama VM | `(reguler/iup)-kelompok-(nomor)`, misalnya `iup-kelompok-2` |
+| Ukuran | **Standard_B2ls_v2** (2 vCPU, 4 GiB RAM) |
+| OS | Ubuntu Server LTS |
+| Disk | 1 OS disk **Standard SSD (LRS)**, maksimal **32 GiB**, tanpa data disk |
+| Jaringan | 1 Public IP Standard + NSG standar. Tanpa NAT Gateway, Load Balancer, Application Gateway, atau Azure Firewall |
+| Waktu nyala | Mulai **H-1** sebelum presentasi; asisten mematikan VM setelah penilaian |
+
+Akibatnya untuk CrowdCast:
+
+- **Worker tidak dijalankan di VM.** YOLO butuh CPU besar; di 2 vCPU burstable deteksi sangat lambat dan merebut CPU dari API. Worker berjalan dari laptop (langkah 8), jadi laptop harus menyala dan online selama demo live.
+- **Deploy sungguhan baru bisa dilakukan H-1.** Latih dulu seluruh langkah di tempat lain (lihat [Gladi sebelum H-1](#gladi-sebelum-h-1)) supaya di hari H-1 tinggal mengulang.
+- Disk 32 GiB cukup: semua image dan database sekitar 3 GB, dan video tidak perlu diunggah karena worker membaca video di laptop.
 
 ## 0. Persiapan
 
-- Akun Azure kampus dengan akses ke subscription **DTETI-LabIT** dan resource group **Resource_Group_1-3**.
-- Di laptop: repository CrowdCast, file video kamera (`backend/data/videos/...mp4`), model forecast (`backend/data/models/forecast/CAM-02.json`), dan PowerShell.
-- Resource lain di resource group (misalnya `iup-kelompok-2`) milik orang lain: **jangan diubah atau dihapus**, dan jangan hapus resource group-nya.
+- Akun Azure kampus dengan akses ke subscription **DTETI-LabIT** dan resource group kelompok.
+- Nomor kelompok dan jenis kelas (reguler/iup) untuk nama VM.
+- Di laptop: repository CrowdCast dengan `backend/.venv` yang sudah bisa menjalankan worker, video kamera di `backend/data/videos/`, model forecast di `backend/data/models/forecast/CAM-02.json`, dan CSV riwayat `backend/experiments/outputs/phase3/kabukicho_minutes.csv`.
+- Resource milik kelompok lain di resource group yang sama: **jangan diubah atau dihapus**, dan jangan hapus resource group-nya. Bila masih ada VM lama milik kelompok sendiri, hapus atau pakai ulang, karena hanya boleh satu VM per kelompok.
 
-### Pilih ukuran VM
-
-| Ukuran | Yang berjalan di VM | Catatan |
-|---|---|---|
-| **Standard_D4s_v5** (4 vCPU, 16 GB) | Semua, termasuk worker | Laptop tidak perlu menyala saat demo. Biaya sekitar 4 kali B2s. |
-| **Standard_B2s** (2 vCPU, 4 GB) | Dashboard, API, database, HTTPS | Worker dijalankan dari laptop ber-GPU (langkah 9B). Paling hemat. |
-
-Risiko memakai D4s_v5:
-
-- **Kredit subscription lab dipakai bersama.** VM yang lupa dimatikan terus memotong kredit yang juga dipakai praktikum lain. Matikan VM (langkah 11) setiap selesai demo atau pengujian.
-- **Kuota dan policy.** Region Indonesia Central atau policy kampus bisa menolak ukuran ini. Pilih ukuran 4 vCPU / 16 GB lain (D4as_v5, D4s_v6), atau turun ke B2s.
-- **Deteksi lebih lambat dari laptop.** Tanpa GPU, YOLO hanya sekitar 0,5 sampai 1 deteksi per detik. Video tetap real-time dan hitungan tetap memakai model yang sama, hanya sampel deteksinya lebih jarang.
-
-Perkiraan biaya per bulan tampil di kolom *Cost/month* saat memilih ukuran. Ukuran bisa diganti kapan saja lewat menu **Size** di VM tanpa install ulang.
-
-## 1. Buat VM
+## 1. Buat VM (H-1)
 
 Portal: **Virtual machines** > **Create** > **Azure virtual machine**.
 
@@ -50,40 +56,40 @@ Portal: **Virtual machines** > **Create** > **Azure virtual machine**.
 | Isian | Nilai |
 |---|---|
 | Subscription | `DTETI-LabIT` |
-| Resource group | `Resource_Group_1-3` |
-| Virtual machine name | `crowdcast-vm` |
+| Resource group | Resource group kelompok, misalnya `Resource_Group_1-3` |
+| Virtual machine name | `iup-kelompok-<nomor>` (atau `reguler-kelompok-<nomor>`) |
 | Region | **(Asia Pacific) Indonesia Central** |
 | Availability options | No infrastructure redundancy required |
 | Image | **Ubuntu Server 24.04 LTS - x64 Gen2** |
-| Size | Sesuai pilihan di atas (*See all sizes*) |
+| Size | **Standard_B2ls_v2** (cari lewat *See all sizes*) |
 | Authentication type | SSH public key |
 | Username | `azureuser` |
 | SSH public key source | **Generate new key pair** |
 | Key pair name | `crowdcast-vm_key` |
 | Public inbound ports | Allow selected ports: **SSH (22), HTTP (80), HTTPS (443)** |
 
-**Disks**: OS disk size **64 GiB**, OS disk type **Standard SSD**.
+**Disks**: OS disk size **32 GiB** (atau *Image default* 30 GiB), OS disk type **Standard SSD (locally-redundant storage)**. Jangan tambah data disk.
 
-**Networking**: virtual network boleh `vnet-indonesiacentral-1` yang sudah ada. Public IP *(new)*. NIC network security group *Basic* dengan port 22, 80, 443. Centang **Delete public IP and NIC when VM is deleted**.
+**Networking**: virtual network boleh yang sudah ada di resource group. Public IP *(new)* dengan SKU Standard. NIC network security group *Basic* dengan port 22, 80, 443. Centang **Delete public IP and NIC when VM is deleted**. Jangan pilih opsi load balancing.
 
-**Management**: biarkan *Auto-shutdown* mati (kalau aktif, dashboard ikut mati di jam itu).
+**Management**: biarkan *Auto-shutdown* mati.
 
-Klik **Review + create** > **Create**. Muncul jendela *Generate new key pair*: klik **Download private key and create resource** dan simpan file ke `C:\Users\<user>\.ssh\crowdcast-vm_key.pem`. **Kunci hanya bisa diunduh sekali** dan tidak boleh dibagikan.
+Klik **Review + create**, pastikan ringkasan sesuai tabel ketentuan, lalu **Create**. Muncul jendela *Generate new key pair*: klik **Download private key and create resource** dan simpan file ke `C:\Users\<user>\.ssh\crowdcast-vm_key.pem`. **Kunci hanya bisa diunduh sekali** dan tidak boleh dibagikan.
 
 Jika muncul error:
 
 | Error | Artinya | Tindakan |
 |---|---|---|
-| `AuthorizationFailed` | Akun belum punya hak membuat resource | Minta peran *Contributor* pada resource group ke dosen/admin |
-| `RequestDisallowedByPolicy` | Ukuran, region, atau resource dilarang policy | Ganti ukuran atau region sesuai pesan error |
-| `QuotaExceeded`, `SkuNotAvailable` | Kuota vCPU habis atau ukuran tidak tersedia | Pilih ukuran lain atau B2s |
+| `AuthorizationFailed` | Akun belum punya hak membuat resource | Minta peran *Contributor* pada resource group ke asisten |
+| `RequestDisallowedByPolicy` | Isian di luar policy | Cocokkan lagi dengan tabel ketentuan |
+| `QuotaExceeded`, `SkuNotAvailable` | Kuota habis atau ukuran tidak tersedia | Laporkan ke asisten; jangan ganti ke ukuran lain |
 
 ## 2. Beri nama domain
 
 1. Setelah deployment selesai, klik **Go to resource**. Di Overview, klik link **Public IP address**.
-2. Menu **Configuration**: isi **DNS name label** dengan nama unik huruf kecil, misalnya `crowdcast-ugm`, lalu **Save**.
-3. Catat domain lengkap yang muncul: `crowdcast-ugm.indonesiacentral.cloudapp.azure.com`. Di bawah ini disebut `<domain>`.
-4. Di menu yang sama, pastikan **Assignment** bernilai **Static** agar IP tidak berubah saat VM dimatikan.
+2. Menu **Configuration**: isi **DNS name label** dengan nama unik huruf kecil, misalnya `crowdcast-iup2`, lalu **Save**.
+3. Catat domain lengkapnya: `crowdcast-iup2.indonesiacentral.cloudapp.azure.com`. Di bawah ini disebut `<domain>`.
+4. Di menu yang sama, pastikan **Assignment** bernilai **Static** agar IP tidak berubah saat VM dimatikan dan dinyalakan lagi.
 
 ## 3. Masuk ke VM lewat SSH
 
@@ -99,25 +105,20 @@ Jika muncul `UNPROTECTED PRIVATE KEY FILE`, rapikan izin file lalu ulangi:
 icacls "$HOME\.ssh\crowdcast-vm_key.pem" /inheritance:r /grant:r "$($env:USERNAME):R"
 ```
 
-Semua perintah `sh` di langkah 4 sampai 8 dijalankan **di VM** (prompt `azureuser@crowdcast-vm`).
+Perintah `sh` di langkah 4 sampai 7 dijalankan **di VM** (prompt `azureuser@iup-kelompok-<nomor>`).
 
-## 4. Pasang Docker
+## 4. Pasang Docker dan swap
 
 ```sh
 curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker $USER
-exit
-```
-
-SSH masuk lagi agar grup `docker` aktif, lalu cek dengan `docker compose version`.
-
-Khusus **B2s** (RAM 4 GB), tambahkan swap 2 GB supaya build dashboard tidak kehabisan memori:
-
-```sh
 sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
 sudo mkswap /swapfile && sudo swapon /swapfile
 echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+exit
 ```
+
+Swap 2 GB wajib di RAM 4 GiB supaya build dashboard tidak berhenti dengan `Killed`. SSH masuk lagi agar grup `docker` aktif, lalu cek dengan `docker compose version`.
 
 ## 5. Ambil kode dan isi konfigurasi
 
@@ -135,11 +136,11 @@ Isi `.env` (simpan di nano dengan `Ctrl+O`, `Enter`, keluar dengan `Ctrl+X`):
 |---|---|
 | `SITE_DOMAIN` | `<domain>` dari langkah 2, tanpa `https://` |
 | `POSTGRES_PASSWORD`, `SECRET_KEY`, `WORKER_API_KEY` | Tiga string acak dari perintah `secrets` di atas, masing-masing berbeda |
-| `DEFAULT_CAMERA_ID` | Kamera yang dibuka dashboard pertama kali, `CAM-02` |
+| `DEFAULT_CAMERA_ID` | `CAM-02` |
 | `FIRST_SUPERUSER_EMAIL`, `FIRST_SUPERUSER_PASSWORD` | Akun admin dashboard |
-| `COMPOSE_PROFILES` | Biarkan `""` dulu; worker dinyalakan di langkah 9 |
+| `COMPOSE_PROFILES` | Biarkan `""` (worker tidak berjalan di VM) |
 
-Simpan `WORKER_API_KEY` juga di tempat aman; dipakai lagi bila worker dijalankan dari laptop.
+Salin `WORKER_API_KEY` ke tempat aman; nilai yang sama dipakai worker di laptop.
 
 ## 6. Jalankan dashboard, API, database, dan HTTPS
 
@@ -148,7 +149,7 @@ docker compose up -d --build
 docker compose ps
 ```
 
-Build pertama sekitar 5 sampai 10 menit. Tunggu sampai `api` dan `frontend` berstatus `healthy`. Lalu buat akun admin:
+Build pertama di B2ls_v2 sekitar 10 sampai 15 menit. Tunggu sampai `api` dan `frontend` berstatus `healthy`, lalu buat akun admin:
 
 ```sh
 docker compose exec api python -m app.scripts.seed --admin-only
@@ -156,30 +157,13 @@ docker compose exec api python -m app.scripts.seed --admin-only
 
 Buka di browser:
 
-- `https://<domain>/health/ready` harus menampilkan `{"status":"ready"...}`.
+- `https://<domain>/health/ready` menampilkan `{"status":"ready","database":"ok"}`.
 - `https://<domain>/docs` menampilkan Swagger.
 - `https://<domain>/` menampilkan dashboard; login dengan akun admin.
 
 Bila HTTPS belum aktif, lihat `docker compose logs caddy`. Penyebab umum: DNS name label belum disimpan, atau port 80/443 belum terbuka di NSG.
 
-## 7. Upload video dan model forecast
-
-Di VM, siapkan folder:
-
-```sh
-mkdir -p ~/CrowdCast/deploy/data/videos ~/CrowdCast/deploy/data/models/forecast
-```
-
-Di laptop (PowerShell, dari folder `backend/` repository):
-
-```powershell
-scp -i "$HOME\.ssh\crowdcast-vm_key.pem" data/videos/kabukicho_night_2026-08-27_720p.mp4 azureuser@<domain>:CrowdCast/deploy/data/videos/
-scp -i "$HOME\.ssh\crowdcast-vm_key.pem" data/models/forecast/CAM-02.json azureuser@<domain>:CrowdCast/deploy/data/models/forecast/
-```
-
-Video sekitar 4 GB; lama upload bergantung pada koneksi. Bila worker berjalan dari laptop (langkah 9B), langkah ini boleh dilewati.
-
-## 8. Daftarkan kamera
+## 7. Daftarkan kamera dan isi riwayat
 
 Di VM, dari `~/CrowdCast/deploy`:
 
@@ -191,63 +175,54 @@ docker compose exec api python -m app.scripts.register_camera --code CAM-02 \
   --roi /tmp/roi.json --normal 6 --ramai 14
 ```
 
-Riwayat awal dari CSV (opsional): salin CSV ke VM dengan `scp`, lalu
+`--source` adalah path video **di laptop** (relatif terhadap `backend/`), karena worker yang membacanya.
+
+Supaya grafik riwayat dan prediksi langsung terisi saat demo, unggah riwayat satu malam dari laptop (PowerShell, dari folder `backend/`):
+
+```powershell
+scp -i "$HOME\.ssh\crowdcast-vm_key.pem" experiments/outputs/phase3/kabukicho_minutes.csv azureuser@<domain>:
+```
+
+Lalu di VM:
 
 ```sh
-docker compose cp kabukicho_minutes.csv api:/tmp/minutes.csv
+docker compose cp ~/kabukicho_minutes.csv api:/tmp/minutes.csv
 docker compose exec api python -m app.scripts.backfill_records --camera CAM-02 --csv /tmp/minutes.csv
 ```
 
-## 9. Jalankan worker
+## 8. Jalankan worker dari laptop
 
-Pilih **satu** dari dua cara. Jangan jalankan dua worker untuk kamera yang sama.
-
-### 9A. Worker di VM (ukuran D4s_v5)
-
-Ubah `.env` di VM:
-
-```
-COMPOSE_PROFILES="worker"
-WORKER_CAMERA="CAM-02"
-WORKER_ARGS="--detect-fps 1 --stream-fps 5"
-```
-
-Lalu:
-
-```sh
-docker compose up -d --build
-docker compose logs -f worker
-```
-
-Setiap 30 detik worker mencatat baris seperti `read 27 fps, detect 0.6/s, sent ... frames, 0 errors`. Bila CPU penuh (`docker stats`), turunkan `--stream-fps` atau tambahkan `--imgsz 960` di `WORKER_ARGS`.
-
-### 9B. Worker dari laptop ber-GPU (ukuran B2s)
-
-Di laptop, isi `backend/.env` dengan `WORKER_API_KEY` yang sama dengan VM, lalu dari folder `backend/`:
+Di laptop, isi `backend/.env` dengan `WORKER_API_KEY` yang sama dengan VM. Lalu dari folder `backend/` (PowerShell):
 
 ```powershell
-.\.venv\Scripts\python.exe -m app.worker --camera CAM-02 --api https://<domain>
+.\.venv\Scripts\python.exe -m app.worker --camera CAM-02 --api https://<domain> --stream-fps 5
 ```
 
-Worker memakai video di `backend/data/videos/` laptop sesuai `source` kamera, dan model forecast di `backend/data/models/forecast/`.
+Setiap 30 detik worker mencatat baris seperti `read 27 fps, detect 2.0/s, sent ... frames, 0 errors`. `--stream-fps 5` membatasi upload video sekitar 0,5 MB/s; naikkan ke 10 bila koneksi kuat. Bila `errors` terus naik, cek koneksi internet laptop dan `WORKER_API_KEY`.
 
-## 10. Cek akhir
+## 9. Cek akhir
 
-1. Buka `https://<domain>/`, login, pilih kamera **CAM-02**.
+1. Buka `https://<domain>/` dari perangkat lain (misalnya HP dengan data seluler), login, pilih kamera **CAM-02**.
 2. Video live tampil dengan kotak deteksi, angka orang dan status (Sepi/Normal/Ramai) berubah.
-3. Setelah sekitar 30 menit worker berjalan, prediksi 5/15/30 menit muncul.
+3. Grafik riwayat terisi dari CSV, dan prediksi 5/15/30 menit muncul.
 
-## 11. Operasional dan menghemat kredit
+## Gladi sebelum H-1
+
+VM DTETI hanya boleh menyala mulai H-1, jadi latih seluruh langkah lebih dulu di salah satu tempat ini:
+
+- **Azure for Students** (kredit $100 per akun, klaim dengan email `365.ugm.ac.id`): ikuti panduan ini persis, dengan ukuran dan disk yang sama, di subscription pribadi. Hapus VM setelah gladi agar kredit tidak habis.
+- **Docker di laptop**: jalankan stack dengan domain `localhost` (`SITE_DOMAIN="localhost"`, buka `https://localhost`; Caddy memakai sertifikat lokal, jadi browser akan memberi peringatan).
+
+Catat lama tiap langkah. Pada H-1 seluruh langkah 1 sampai 9 biasanya selesai dalam sekitar satu jam.
+
+## Operasional
 
 | Kebutuhan | Cara |
 |---|---|
-| Matikan VM setelah demo | Portal > VM > **Stop**. Biaya compute berhenti; disk dan IP statis tetap tertagih kecil. |
-| Nyalakan lagi | Portal > VM > **Start**. Semua container menyala otomatis; domain tetap sama. |
-| Log | `docker compose logs -f api` (atau `frontend`, `worker`, `caddy`) |
+| Log | `docker compose logs -f api` (atau `frontend`, `caddy`) |
 | Update versi | `git pull` lalu `docker compose up -d --build` |
-| Backup database | `docker compose exec db pg_dump -U crowdcast crowdcast > backup-$(date +%F).sql` |
-| Hapus prediksi lama tiap malam | `crontab -e`, tambahkan `30 2 * * * cd /home/azureuser/CrowdCast/deploy && docker compose exec -T api python -m app.scripts.prune --days 30` |
-| Selesai proyek | Portal > VM > **Delete**, centang OS disk, public IP, dan network interface. Jangan hapus resource group. |
+| Backup database ke laptop | Di VM: `docker compose exec db pg_dump -U crowdcast crowdcast > ~/backup.sql`. Di laptop: `scp -i "$HOME\.ssh\crowdcast-vm_key.pem" azureuser@<domain>:backup.sql .` |
+| Setelah penilaian | Asisten mematikan VM. Data tetap ada selama VM tidak dihapus. |
 
 ## Masalah umum
 
@@ -256,6 +231,7 @@ Worker memakai video di `backend/data/videos/` laptop sesuai `source` kamera, da
 | Browser menolak sertifikat atau situs tidak terbuka | Cek `docker compose logs caddy`. Pastikan DNS name label tersimpan dan port 80/443 terbuka di NSG. |
 | `502 Bad Gateway` | Container belum siap atau mati. Cek `docker compose ps` dan log container itu. |
 | Dashboard terbuka tapi login atau data gagal | `SITE_DOMAIN` salah. Perbaiki `.env`, lalu `docker compose up -d --build frontend api caddy` (alamat API ikut di-build ke dashboard). |
-| Video tidak muncul, angka "stale" | Worker tidak berjalan. Cek `docker compose logs worker` atau terminal worker di laptop. |
-| Worker restart terus | Kamera belum terdaftar (langkah 8), video tidak ada di `deploy/data/videos`, atau `WORKER_API_KEY` beda dengan API. |
-| Build berhenti dengan `Killed` di B2s | Memori habis. Pasang swap (langkah 4) lalu build ulang. |
+| Video tidak muncul, angka "stale" | Worker di laptop tidak berjalan atau tidak terhubung. Cek terminal worker. |
+| Worker gagal dengan `401` | `WORKER_API_KEY` di laptop berbeda dengan `.env` di VM. |
+| Worker gagal dengan `404` | Kamera belum terdaftar (langkah 7). |
+| Build berhenti dengan `Killed` | Memori habis. Pastikan swap aktif (`free -h`), lalu build ulang. |

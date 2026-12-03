@@ -1,6 +1,6 @@
 # Deployment CrowdCast
 
-Panduan langkah demi langkah lewat Azure Portal (tanpa CLI) untuk resource group praktikum ada di **[azure-portal.md](azure-portal.md)**. Dokumen ini merangkum arsitektur dan versi Azure CLI.
+Untuk hosting proyek akhir di **Azure DTETI** (satu VM Standard_B2ls_v2, disk 32 GiB, worker dari laptop), ikuti **[azure-portal.md](azure-portal.md)**. Dokumen ini merangkum arsitektur dan versi Azure CLI untuk subscription lain yang lebih longgar (misalnya Azure for Students), termasuk menjalankan worker di VM.
 
 Satu VM Azure menjalankan dashboard dan backend dengan Docker Compose, semuanya di satu domain:
 
