@@ -9,6 +9,8 @@ import styles from "./DashboardShell.module.css";
 
 interface DashboardShellProps {
   children: ReactNode;
+  /** Controls shown beside the page title, such as the camera selector. */
+  actions?: ReactNode;
   /** Logged-in user; omitted in mock mode or when it could not be loaded. */
   user?: Pick<CurrentUser, "name" | "role"> | null;
 }
@@ -22,7 +24,7 @@ const ROLE_LABEL: Record<CurrentUser["role"], string> = {
  * DashboardShell provides the header (title, nav, and session) and renders
  * children below it. Pure props-in; no data fetching.
  */
-export default function DashboardShell({ children, user }: DashboardShellProps) {
+export default function DashboardShell({ children, actions, user }: DashboardShellProps) {
   return (
     <div className={styles.shell}>
       <header className={styles.header}>
@@ -54,7 +56,10 @@ export default function DashboardShell({ children, user }: DashboardShellProps) 
         </div>
       </header>
       <main className={styles.content}>
-        <h1 className={styles.title}>Pemantauan keramaian</h1>
+        <div className={styles.titleRow}>
+          <h1 className={styles.title}>Pemantauan keramaian</h1>
+          {actions}
+        </div>
         {children}
       </main>
     </div>

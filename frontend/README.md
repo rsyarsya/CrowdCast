@@ -1,6 +1,6 @@
 # CrowdCast Frontend
 
-Scaffold antarmuka CrowdCast menggunakan **Next.js 16 (App Router)**, **React**, dan **TypeScript**. Aplikasi aktif menampilkan halaman awal, menyediakan `GET /health`, halaman login `/login`, dan dashboard `/dashboard` yang membaca data monitoring serta prediksi dari API backend. Halaman History, UI manajemen kamera/user, auto-refresh, dan streaming video belum diimplementasikan.
+Scaffold antarmuka CrowdCast menggunakan **Next.js 16 (App Router)**, **React**, dan **TypeScript**. Aplikasi aktif menampilkan halaman awal, menyediakan `GET /health`, halaman login `/login`, dan dashboard `/dashboard` yang membaca data monitoring serta prediksi dari API backend. Dashboard juga menampilkan video langsung (MJPEG) dari kamera terpilih. Halaman History, UI manajemen kamera/user, dan auto-refresh angka belum diimplementasikan.
 
 ## Prasyarat
 
@@ -34,7 +34,7 @@ Copy-Item .env.example .env.local
 | Variabel | Default | Fungsi |
 | --- | --- | --- |
 | `NEXT_PUBLIC_API_BASE_URL` | `http://localhost:8000` | Alamat backend; dashboard memanggil `/api/v1` di alamat ini. |
-| `NEXT_PUBLIC_DEFAULT_CAMERA_ID` | `CAM-01` | Kamera yang ditampilkan dashboard. |
+| `NEXT_PUBLIC_DEFAULT_CAMERA_ID` | `CAM-01` | Kamera yang ditampilkan dashboard bila URL tidak memuat `?camera=`. |
 | `NEXT_PUBLIC_MONITORING_SOURCE` | `api` | `mock` menampilkan data simulasi lokal tanpa backend, misalnya untuk demo UI. |
 
 Jangan menimpa konfigurasi lokal yang sudah ada atau commit `.env.local`. Variabel `NEXT_PUBLIC_*` tersedia untuk browser sehingga hanya boleh berisi konfigurasi publik, bukan secret.
@@ -50,6 +50,14 @@ Jangan menimpa konfigurasi lokal yang sudah ada atau commit `.env.local`. Variab
 Di production (`npm run start`), cookie diberi atribut `Secure`. Browser menerimanya di `http://localhost`, tetapi akses lewat HTTP biasa ke alamat lain (misalnya IP LAN) memerlukan HTTPS.
 
 Akun dibuat oleh admin lewat backend (lihat [panduan backend](../backend/README.md)); UI manajemen akun belum tersedia.
+
+## Kamera dan Video Langsung
+
+- Pemilih **Kamera** di samping judul dashboard muncul bila backend punya lebih dari satu kamera aktif. Pilihan disimpan di URL (`/dashboard?camera=CAM-02`), sehingga ringkasan, prediksi, tren, dan video ikut berganti dan tautannya bisa dibagikan.
+- Panel **Pratinjau kamera** memutar `GET /api/v1/cameras/{id}/stream` dalam satu `<img>`. Tiket stream diminta lewat route same-origin `POST /dashboard/stream-ticket` karena token sesi ada di cookie httpOnly. Setiap koneksi memakai tiket baru.
+- Koneksi gagal diulang otomatis dengan jeda 2, 4, 8, 16, lalu 30 detik, dan tombol **Coba lagi** tersedia. Saat tab tidak terlihat, stream ditutup lalu disambung ulang ketika tab dibuka lagi. Layar penuh memindahkan video yang sama, bukan membuka koneksi kedua.
+- Badge **LIVE** tampil saat gambar masuk. Badge **OFFLINE** tampil bila `GET /dashboard/live` (proxy `GET /api/v1/cameras/{id}/live`, dicek tiap 10 detik) menyatakan worker berhenti mengirim; gambar terakhir tetap terlihat.
+- Video hanya muncul bila worker AI berjalan untuk kamera itu (lihat [docs/ai/running.md](../docs/ai/running.md)) dan backend berjalan dengan satu proses uvicorn. Mode mock tetap menampilkan placeholder.
 
 ## Menjalankan Server
 

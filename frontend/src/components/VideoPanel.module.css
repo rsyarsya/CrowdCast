@@ -120,3 +120,74 @@
   inset: auto 0.65rem 0.65rem auto;
   border-width: 0 1px 1px 0;
 }
+
+.streaming {
+  padding: 0;
+  overflow: hidden;
+  background: #000;
+}
+
+.viewport::before,
+.viewport::after {
+  z-index: 1;
+}
+
+.frame {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.frame img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.frame img:not([src]) {
+  display: none;
+}
+
+.badge {
+  position: absolute;
+  bottom: 0.75rem;
+  left: 0.75rem;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 0.25rem;
+  color: #fff;
+  background: rgb(10 16 24 / 0.78);
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+}
+
+.dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: #ef4444;
+}
+
+.offline {
+  color: var(--status-ramai);
+  border: 1px solid var(--status-ramai);
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.75rem;
+  padding: 1.35rem;
+  color: var(--muted);
+  background: rgb(14 19 24 / 0.78);
+}

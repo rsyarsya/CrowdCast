@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 
 import CameraInfo from "@/components/CameraInfo";
+import CameraSelect from "@/components/CameraSelect";
 import CrowdStatusCard from "@/components/CrowdStatusCard";
 import DensityTrend from "@/components/DensityTrend";
 import DashboardMessage from "@/components/DashboardMessage";
@@ -9,8 +10,11 @@ import PeopleCountCard from "@/components/PeopleCountCard";
 import PredictionCard from "@/components/PredictionCard";
 import VideoPanel from "@/components/VideoPanel";
 import { getCurrentUser } from "@/lib/auth";
+import { isMockSource } from "@/lib/config";
 import {
+  type Camera,
   defaultCameraId,
+  getCameras,
   getLatestMonitoring,
   getPredictions,
   MonitoringApiError,
@@ -32,13 +36,24 @@ function settle<T>(promise: Promise<T>): Promise<PromiseSettledResult<T>> {
   );
 }
 
-export default async function DashboardPage() {
-  const cameraId = defaultCameraId();
-  const [latestResult, predictionsResult, user] = await Promise.all([
+interface DashboardPageProps {
+  searchParams?: Promise<{ camera?: string | string[] }>;
+}
+
+export default async function DashboardPage({ searchParams }: DashboardPageProps = {}) {
+  const requested = (await searchParams)?.camera;
+  const cameraId = (typeof requested === "string" && requested.trim()) || defaultCameraId();
+  const mock = isMockSource();
+  const [latestResult, predictionsResult, camerasResult, user] = await Promise.all([
     settle(getLatestMonitoring(cameraId)),
     settle(getPredictions(cameraId)),
+    // Mock data has one camera, so there is nothing to choose from.
+    mock ? Promise.resolve(null) : settle(getCameras()),
     getCurrentUser(), // never throws; null in mock mode or without a session
   ]);
+  const cameras: Camera[] =
+    camerasResult?.status === "fulfilled" ? camerasResult.value : [];
+  const selector = <CameraSelect cameras={cameras} value={cameraId} />;
 
   if (latestResult.status === "rejected") {
     const error: unknown = latestResult.reason;
@@ -47,7 +62,7 @@ export default async function DashboardPage() {
     // Expired or revoked token: the proxy only checks that a cookie exists.
     if (error.code === "unauthorized") redirect("/login?expired=1");
     return (
-      <DashboardShell user={user}>
+      <DashboardShell user={user} actions={selector}>
         <DashboardMessage code={error.code} cameraId={cameraId} />
       </DashboardShell>
     );
@@ -59,7 +74,7 @@ export default async function DashboardPage() {
     predictionsResult.status === "fulfilled" ? predictionsResult.value : [];
 
   return (
-    <DashboardShell user={user}>
+    <DashboardShell user={user} actions={selector}>
       <div className={styles.layout}>
         <div className={styles.readings}>
           <section className={styles.summary} aria-labelledby="density-heading">
@@ -76,8 +91,9 @@ export default async function DashboardPage() {
           </section>
           <PredictionCard predictions={predictions} />
         </div>
-        <VideoPanel cameraId={latest.camera_id} location={latest.location} />
-        <DensityTrend end={latest.timestamp} />
+        <VideoPanel key={latest.camera_id} cameraId={latest.camera_id}
+          location={latest.location} stream={!mock} />
+        <DensityTrend cameraId={latest.camera_id} end={latest.timestamp} />
       </div>
     </DashboardShell>
   );

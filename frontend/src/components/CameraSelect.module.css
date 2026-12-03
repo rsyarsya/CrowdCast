@@ -1,0 +1,31 @@
+.field {
+  display: grid;
+  gap: 0.3rem;
+  min-width: min(100%, 16rem);
+}
+
+.label {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.select {
+  min-height: 2.75rem;
+  padding: 0.35rem 0.75rem;
+  border: 1px solid var(--control-border);
+  border-radius: 0.375rem;
+  color: var(--foreground);
+  background: var(--surface);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.select:hover {
+  border-color: var(--accent);
+}
+
+.select:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}

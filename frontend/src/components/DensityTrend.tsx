@@ -15,19 +15,19 @@ const DATE_TIME = new Intl.DateTimeFormat("id-ID", {
   dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta",
 });
 
-export default function DensityTrend({ end }: { end: string }) {
+export default function DensityTrend({ cameraId, end }: { cameraId: string; end: string }) {
   const router = useRouter();
   const [opened, setOpened] = useState(false);
   const [hours, setHours] = useState<Hours>(1);
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<HistoryResult>();
-  const key = `${hours}:${end}:${retry}`;
+  const key = `${cameraId}:${hours}:${end}:${retry}`;
   const current = result?.key === key ? result : undefined;
 
   useEffect(() => {
     if (!opened) return;
     const controller = new AbortController();
-    const query = new URLSearchParams({ hours: String(hours), end });
+    const query = new URLSearchParams({ camera: cameraId, hours: String(hours), end });
 
     async function fetchHistory() {
       try {
@@ -46,7 +46,7 @@ export default function DensityTrend({ end }: { end: string }) {
     }
     void fetchHistory();
     return () => controller.abort();
-  }, [end, hours, key, opened, router]);
+  }, [cameraId, end, hours, key, opened, router]);
 
   return (
     <details className={styles.trend} onToggle={(event) => {
