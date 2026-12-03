@@ -1,18 +1,21 @@
-# Deployment Backend CrowdCast
+# Deployment CrowdCast
 
-Satu VM Azure menjalankan seluruh backend dengan Docker Compose:
+Panduan langkah demi langkah lewat Azure Portal (tanpa CLI) untuk resource group praktikum ada di **[azure-portal.md](azure-portal.md)**. Dokumen ini merangkum arsitektur dan versi Azure CLI.
+
+Satu VM Azure menjalankan dashboard dan backend dengan Docker Compose, semuanya di satu domain:
 
 ```
                      Azure VM (Docker Compose)
-Internet  HTTPS  +-------------------------------------------------+
+Internet  HTTPS  +---------------------------------------------------+
 --------------->  | Caddy (80/443, sertifikat Let's Encrypt otomatis) |
-Dashboard Next.js |   -> api: FastAPI (1 proses, port 8000 internal) |
-                  |        -> db: PostgreSQL 17 (tidak dibuka keluar) |
-                  |   worker (CPU, profile "worker")                  |
-                  |     video ./data/videos -> YOLO -> http://api:8000|
-                  +-------------------------------------------------+
+                  |   /api, /docs -> api: FastAPI (1 proses)          |
+                  |                    -> db: PostgreSQL 17           |
+                  |   lainnya     -> frontend: Next.js -> api         |
+                  |   worker (CPU, profile "worker") -> api           |
+                  +---------------------------------------------------+
 ```
 
+- **frontend** memakai `frontend/Dockerfile` (Next.js standalone). Alamat publik `https://SITE_DOMAIN` di-build ke dashboard; request dari server Next.js langsung ke `http://api:8000` lewat `API_INTERNAL_URL`. Karena satu domain, browser tidak butuh CORS. `/health` milik dashboard, `/health/ready` milik API.
 - **api** memakai `backend/Dockerfile` (tanpa PyTorch/OpenCV, sekitar 200 MB). Wajib **satu proses dan satu replika**: status live, frame video, dan event SSE disimpan di memori proses.
 - **worker** memakai `backend/Dockerfile.worker` (PyTorch CPU + YOLO `yolo11s.pt` sudah ada di image). Worker bicara ke API lewat jaringan internal Docker, jadi tidak lewat internet dan tidak memegang kredensial database. Worker hanya dijalankan bila profile `worker` aktif.
 - Worker juga tetap bisa dijalankan dari laptop ber-GPU ke API cloud (lihat bagian terakhir). Jangan jalankan dua worker untuk kamera yang sama.
@@ -41,7 +44,7 @@ az vm open-port --resource-group "$RG" --name crowdcast-vm --port 80,443 --prior
 
 Bila resource group dipakai bersama tim lain, beri nama VM dan label DNS yang unik (misalnya `crowdcast-kelompok3`). Bila ukuran VM ditolak karena kuota (`QuotaExceeded` atau `SkuNotAvailable`), cek yang tersedia dengan `az vm list-skus --location <region> --resource-type virtualMachines -o table` lalu pilih ukuran 4 vCPU lain, atau `Standard_B2s` dengan worker dari laptop.
 
-`--public-ip-address-dns-name` memberi domain gratis `crowdcast-api.<region>.cloudapp.azure.com` yang bisa langsung dipakai sebagai `API_DOMAIN`. Bila memakai domain sendiri, buat DNS A record ke IP publik VM. Port 22 (SSH) sebaiknya dibatasi ke IP kampus/rumah di Network Security Group.
+`--public-ip-address-dns-name` memberi domain gratis `crowdcast-api.<region>.cloudapp.azure.com` yang bisa langsung dipakai sebagai `SITE_DOMAIN`. Bila memakai domain sendiri, buat DNS A record ke IP publik VM. Port 22 (SSH) sebaiknya dibatasi ke IP kampus/rumah di Network Security Group.
 
 Pasang Docker di VM:
 
@@ -51,7 +54,7 @@ curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker $USER && exit   # login ulang agar grup docker aktif
 ```
 
-## 2. Menjalankan API, database, dan Caddy
+## 2. Menjalankan dashboard, API, database, dan Caddy
 
 ```sh
 git clone https://github.com/rsyarsya/CrowdCast.git && cd CrowdCast/deploy
@@ -61,7 +64,7 @@ nano .env
 docker compose up -d --build
 ```
 
-Isi minimal `.env`: `API_DOMAIN`, `POSTGRES_PASSWORD`, `SECRET_KEY`, `WORKER_API_KEY`, `BACKEND_CORS_ORIGINS` (origin dashboard, misalnya URL Vercel), dan akun admin pertama. Biarkan `COMPOSE_PROFILES` kosong dulu.
+Isi minimal `.env`: `SITE_DOMAIN`, `POSTGRES_PASSWORD`, `SECRET_KEY`, `WORKER_API_KEY`, dan akun admin pertama. `BACKEND_CORS_ORIGINS` hanya perlu diisi bila ada dashboard lain di domain berbeda. Bila `SITE_DOMAIN` diganti, build ulang dashboard (`docker compose up -d --build frontend`). Biarkan `COMPOSE_PROFILES` kosong dulu.
 
 Container API menjalankan `alembic upgrade head` setiap start (matikan dengan `MIGRATE_ON_START=false`). Caddy meminta sertifikat begitu DNS mengarah ke VM; lihat `docker compose logs caddy` bila HTTPS belum aktif. Buat administrator pertama:
 
@@ -69,7 +72,7 @@ Container API menjalankan `alembic upgrade head` setiap start (matikan dengan `M
 docker compose exec api python -m app.scripts.seed --admin-only
 ```
 
-Periksa `https://<API_DOMAIN>/health/ready` dan `https://<API_DOMAIN>/docs`.
+Periksa `https://<SITE_DOMAIN>/health/ready`, `https://<SITE_DOMAIN>/docs`, dan dashboard di `https://<SITE_DOMAIN>/`.
 
 ## 3. Kamera, video, dan model forecast
 
@@ -84,9 +87,9 @@ deploy/data/
 Salin dari laptop (PowerShell, dari folder `backend/`):
 
 ```powershell
-ssh azureuser@<API_DOMAIN> "mkdir -p CrowdCast/deploy/data/videos CrowdCast/deploy/data/models/forecast"
-scp data/videos/kabukicho_night_2026-08-27_720p.mp4 azureuser@<API_DOMAIN>:CrowdCast/deploy/data/videos/
-scp data/models/forecast/CAM-02.json azureuser@<API_DOMAIN>:CrowdCast/deploy/data/models/forecast/
+ssh azureuser@<SITE_DOMAIN> "mkdir -p CrowdCast/deploy/data/videos CrowdCast/deploy/data/models/forecast"
+scp data/videos/kabukicho_night_2026-08-27_720p.mp4 azureuser@<SITE_DOMAIN>:CrowdCast/deploy/data/videos/
+scp data/models/forecast/CAM-02.json azureuser@<SITE_DOMAIN>:CrowdCast/deploy/data/models/forecast/
 ```
 
 Daftarkan kamera dengan `source` relatif terhadap `/app` (sama seperti di laptop):
@@ -166,10 +169,10 @@ Azure App Service for Containers juga bisa dipakai dengan langkah serupa (`WEBSI
 Alternatif bila VM tidak menjalankan worker (biarkan `COMPOSE_PROFILES` kosong). Di laptop, `backend/.env` cukup berisi `WORKER_API_KEY` yang sama dengan server:
 
 ```powershell
-.\.venv\Scripts\python.exe -m app.worker --camera CAM-02 --api https://<API_DOMAIN>
+.\.venv\Scripts\python.exe -m app.worker --camera CAM-02 --api https://<SITE_DOMAIN>
 ```
 
-Atau isi `WORKER_API_URL=https://<API_DOMAIN>` di `backend/.env`. Kamera harus sudah terdaftar di database cloud, dan `source` kamera menunjuk ke path video di laptop (atau pakai `--source`).
+Atau isi `WORKER_API_URL=https://<SITE_DOMAIN>` di `backend/.env`. Kamera harus sudah terdaftar di database cloud, dan `source` kamera menunjuk ke path video di laptop (atau pakai `--source`).
 
 ## Catatan
 

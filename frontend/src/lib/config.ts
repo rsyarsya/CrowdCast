@@ -6,8 +6,14 @@
 /** httpOnly cookie that holds the backend access token. */
 export const TOKEN_COOKIE = "crowdcast_token";
 
+/**
+ * Backend origin. Server code prefers API_INTERNAL_URL (for example
+ * http://api:8000 inside Docker Compose); the browser always uses the public
+ * NEXT_PUBLIC_API_BASE_URL.
+ */
 export function apiBaseUrl(): string {
-  const base = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+  const internal = typeof window === "undefined" ? process.env.API_INTERNAL_URL : undefined;
+  const base = internal || process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
   return base.replace(/\/+$/, "");
 }
 
