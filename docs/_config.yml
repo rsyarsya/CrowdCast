@@ -1,3 +1,7 @@
-theme: jekyll-theme-cayman
 title: CrowdCast
-description: Real-time crowd monitoring and short-term crowd prediction system
+description: Pemantauan dan prediksi kepadatan kerumunan berbasis video.
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: project
