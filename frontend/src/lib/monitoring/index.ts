@@ -49,7 +49,7 @@ export function defaultCameraId(): string {
   return process.env.NEXT_PUBLIC_DEFAULT_CAMERA_ID || "CAM-01";
 }
 
-async function request<T>(path: string): Promise<T> {
+async function request<T>(path: string, method: "GET" | "POST" = "GET"): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   const token = await getAccessToken();
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -57,6 +57,7 @@ async function request<T>(path: string): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${apiBaseUrl()}/api/v1${path}`, {
+      method,
       cache: "no-store",
       headers,
     });
@@ -170,4 +171,21 @@ export async function getPredictions(
 ): Promise<Prediction[]> {
   if (isMockSource()) return MOCK_PREDICTIONS;
   return request<Prediction[]>(`${cameraPath(cameraId)}/predictions/latest`);
+}
+
+export interface StreamTicket {
+  ticket: string;
+  /** Seconds the ticket can be used to open a connection. */
+  expires_in: number;
+}
+
+/** Short-lived ticket for the MJPEG stream, which an `<img>` passes as `?ticket=`. */
+export async function getStreamTicket(cameraId: string): Promise<StreamTicket> {
+  return request<StreamTicket>(`${cameraPath(cameraId)}/ticket`, "POST");
+}
+
+/** Whether the vision worker stopped sending frames for this camera. */
+export async function getLiveStatus(cameraId: string): Promise<{ is_stale: boolean }> {
+  const live = await request<{ is_stale: boolean }>(`${cameraPath(cameraId)}/live`);
+  return { is_stale: live.is_stale };
 }
