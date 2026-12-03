@@ -110,3 +110,26 @@ def test_full_outbox_drops_oldest_frames():
         worker._enqueue(("frame", str(i).encode()))
     assert worker._outbox.qsize() == 20
     assert worker._outbox.get_nowait() == ("frame", b"80")
+
+
+def test_records_are_sent_while_slow_frame_uploads_keep_the_outbox_full():
+    sender, clock = FakeSender(), FakeClock()
+    worker = make_worker([3, 3], sender, clock)
+    upload = sender.put_frame
+
+    def slow_put_frame(jpeg: bytes) -> None:
+        upload(jpeg)
+        worker._enqueue(("frame", b"next"))  # the reader adds a frame during each upload
+
+    sender.put_frame = slow_put_frame
+    worker.detect_once(FRAME)
+    clock.value += timedelta(minutes=1)
+    worker.detect_once(FRAME)  # closes minute 0
+    for _ in range(5):
+        worker._enqueue(("frame", b"old"))
+    queued = worker._outbox.qsize()
+
+    worker.send_pending()
+
+    assert [r.people_count for r, _ in sender.records] == [3]
+    assert len(sender.frames) + len(sender.live) == queued  # newer frames wait for the next call

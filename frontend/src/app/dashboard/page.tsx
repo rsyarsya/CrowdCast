@@ -1,12 +1,10 @@
 import { redirect } from "next/navigation";
 
-import CameraInfo from "@/components/CameraInfo";
 import CameraSelect from "@/components/CameraSelect";
-import CrowdStatusCard from "@/components/CrowdStatusCard";
 import DensityTrend from "@/components/DensityTrend";
 import DashboardMessage from "@/components/DashboardMessage";
 import DashboardShell from "@/components/DashboardShell";
-import PeopleCountCard from "@/components/PeopleCountCard";
+import LiveSummary from "@/components/LiveSummary";
 import PredictionCard from "@/components/PredictionCard";
 import VideoPanel from "@/components/VideoPanel";
 import { getCurrentUser } from "@/lib/auth";
@@ -79,14 +77,15 @@ export default async function DashboardPage({ searchParams }: DashboardPageProps
         <div className={styles.readings}>
           <section className={styles.summary} aria-labelledby="density-heading">
             <h2 id="density-heading" className={styles.heading}>Ringkasan kepadatan</h2>
-            <div className={styles.metrics}>
-              <PeopleCountCard people_count={latest.people_count} />
-              <CrowdStatusCard crowd_status={latest.crowd_status} />
-            </div>
-            <CameraInfo
+            <LiveSummary
+              key={latest.camera_id}
               camera_id={latest.camera_id}
               location={latest.location}
+              people_count={latest.people_count}
+              crowd_status={latest.crowd_status}
               timestamp={latest.timestamp}
+              live={!mock}
+              metricsClassName={styles.metrics}
             />
           </section>
           <PredictionCard predictions={predictions} />
