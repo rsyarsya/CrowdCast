@@ -1,0 +1,30 @@
+# Vision worker image for a CPU-only server (no CUDA wheels, about 1.5 GB smaller).
+# On a machine with an NVIDIA GPU, run the worker from a local virtualenv instead.
+FROM python:3.12-slim AS build
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+RUN python -m venv /opt/venv
+ENV PATH=/opt/venv/bin:$PATH
+# CPU torch first, otherwise ultralytics pulls the CUDA build from PyPI.
+RUN pip install torch==2.15.0 torchvision==0.29.2 --index-url https://download.pytorch.org/whl/cpu
+COPY requirements.txt requirements-ai.txt ./
+# The headless OpenCV build needs no X11/OpenGL system libraries.
+RUN pip install -r requirements.txt -r requirements-ai.txt \
+    && CV_VERSION=$(pip show opencv-python | sed -n 's/^Version: //p') \
+    && pip uninstall -y opencv-python \
+    && pip install "opencv-python-headless==${CV_VERSION}"
+
+FROM python:3.12-slim
+ENV PATH=/opt/venv/bin:$PATH \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    YOLO_CONFIG_DIR=/tmp/ultralytics
+RUN useradd --create-home --uid 10001 crowdcast
+WORKDIR /app
+COPY --from=build /opt/venv /opt/venv
+# Bake the detector weights in so the worker never downloads at runtime.
+ADD --chmod=644 https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11s.pt /opt/models/yolo11s.pt
+COPY app ./app
+RUN mkdir -p /app/data/models && chown -R crowdcast /app/data
+USER crowdcast
+# Videos and forecast models are mounted at /app/data (see deploy/README.md).
+ENTRYPOINT ["python", "-m", "app.worker"]

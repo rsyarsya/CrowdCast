@@ -1,4 +1,5 @@
-# Production stack for one VM: PostgreSQL, the API, and Caddy for HTTPS.
+# Production stack for one VM: PostgreSQL, the API, Caddy for HTTPS, and an
+# optional CPU vision worker.
 #   cp .env.example .env   (fill in the values)
 #   docker compose up -d --build
 name: crowdcast
@@ -34,6 +35,32 @@ services:
       FIRST_SUPERUSER_EMAIL: ${FIRST_SUPERUSER_EMAIL:-}
       FIRST_SUPERUSER_PASSWORD: ${FIRST_SUPERUSER_PASSWORD:-}
       FORWARDED_ALLOW_IPS: "*"
+
+  # Started only with the "worker" profile (COMPOSE_PROFILES=worker in .env),
+  # after the camera is registered and its video is in ./data/videos.
+  worker:
+    profiles: ["worker"]
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.worker
+    image: crowdcast-worker:latest
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      WORKER_API_URL: http://api:8000
+      WORKER_API_KEY: ${WORKER_API_KEY}
+      TIMEZONE: ${TIMEZONE:-Asia/Jakarta}
+    command: >-
+      --camera ${WORKER_CAMERA:-}
+      --weights /opt/models/yolo11s.pt
+      ${WORKER_ARGS:-}
+    volumes:
+      - ./data:/app/data:ro
+    # The worker flushes the unfinished interval on SIGINT, not on SIGTERM.
+    stop_signal: SIGINT
+    stop_grace_period: 30s
 
   caddy:
     image: caddy:2-alpine
