@@ -1,7 +1,15 @@
-# Caddy obtains and renews the TLS certificate for API_DOMAIN automatically.
-{$API_DOMAIN} {
-	reverse_proxy api:8000 {
-		# Send MJPEG frames and server-sent events to the browser immediately.
-		flush_interval -1
+# Caddy obtains and renews the TLS certificate for SITE_DOMAIN automatically.
+# The API and the dashboard share the domain, so the browser needs no CORS.
+{$SITE_DOMAIN} {
+	@api path /api/* /docs /docs/* /redoc /openapi.json /health/ready
+	handle @api {
+		reverse_proxy api:8000 {
+			# Send MJPEG frames and server-sent events to the browser immediately.
+			flush_interval -1
+		}
+	}
+
+	handle {
+		reverse_proxy frontend:3000
 	}
 }
