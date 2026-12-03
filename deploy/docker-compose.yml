@@ -1,4 +1,5 @@
-# Production stack for one VM: PostgreSQL, the API, and Caddy for HTTPS.
+# Production stack for one VM: PostgreSQL, the API, the dashboard, Caddy for
+# HTTPS, and an optional CPU vision worker. Everything is served on one domain.
 #   cp .env.example .env   (fill in the values)
 #   docker compose up -d --build
 name: crowdcast
@@ -30,21 +31,63 @@ services:
       DATABASE_URL: postgresql+asyncpg://crowdcast:${POSTGRES_PASSWORD}@db:5432/crowdcast
       SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in deploy/.env}
       WORKER_API_KEY: ${WORKER_API_KEY:?set WORKER_API_KEY in deploy/.env}
-      BACKEND_CORS_ORIGINS: ${BACKEND_CORS_ORIGINS:?set BACKEND_CORS_ORIGINS in deploy/.env}
+      # The dashboard shares the domain; add other origins only for a dashboard hosted elsewhere.
+      BACKEND_CORS_ORIGINS: ${BACKEND_CORS_ORIGINS:-https://${SITE_DOMAIN}}
       FIRST_SUPERUSER_EMAIL: ${FIRST_SUPERUSER_EMAIL:-}
       FIRST_SUPERUSER_PASSWORD: ${FIRST_SUPERUSER_PASSWORD:-}
       FORWARDED_ALLOW_IPS: "*"
+
+  # Started only with the "worker" profile (COMPOSE_PROFILES=worker in .env),
+  # after the camera is registered and its video is in ./data/videos.
+  worker:
+    profiles: ["worker"]
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.worker
+    image: crowdcast-worker:latest
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      WORKER_API_URL: http://api:8000
+      WORKER_API_KEY: ${WORKER_API_KEY}
+      TIMEZONE: ${TIMEZONE:-Asia/Jakarta}
+    command: >-
+      --camera ${WORKER_CAMERA:-}
+      --weights /opt/models/yolo11s.pt
+      ${WORKER_ARGS:-}
+    volumes:
+      - ./data:/app/data:ro
+    # The worker flushes the unfinished interval on SIGINT, not on SIGTERM.
+    stop_signal: SIGINT
+    stop_grace_period: 30s
+
+  frontend:
+    build:
+      context: ../frontend
+      args:
+        NEXT_PUBLIC_API_BASE_URL: https://${SITE_DOMAIN}
+        NEXT_PUBLIC_DEFAULT_CAMERA_ID: ${DEFAULT_CAMERA_ID:-CAM-02}
+    image: crowdcast-frontend:latest
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      # Server-side requests go straight to the API instead of through Caddy.
+      API_INTERNAL_URL: http://api:8000
 
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
     depends_on:
       - api
+      - frontend
     ports:
       - "80:80"
       - "443:443"
     environment:
-      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN in deploy/.env}
+      SITE_DOMAIN: ${SITE_DOMAIN:?set SITE_DOMAIN in deploy/.env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
