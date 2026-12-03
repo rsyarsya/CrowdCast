@@ -1,23 +1,19 @@
 .message {
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 0.5rem;
   max-width: 40rem;
-  margin: 2rem auto;
-  padding: 1.5rem;
-  background: var(--dark-800);
-  border: 1px solid var(--slate-600);
-  border-radius: 0.75rem;
+  padding: var(--panel-padding);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow-wrap: anywhere;
 }
 
 .title {
-  font-size: 0.85rem;
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  color: var(--purple-200);
+  font-size: 1.0625rem;
+  font-weight: 650;
 }
 
 .text {
-  margin: 0;
-  color: var(--cyan-100);
+  color: var(--muted);
 }

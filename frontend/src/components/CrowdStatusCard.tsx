@@ -8,11 +8,6 @@ interface CrowdStatusCardProps {
   crowd_status: CrowdStatus;
 }
 
-/*
- * TEMPORARY ASSUMPTION pending team decision (palette doc marks the status
- * color mapping as TBD): each crowd status maps to a status CSS variable
- * defined in globals.css.
- */
 const STATUS_COLOR_VAR: Record<CrowdStatus, string> = {
   Sepi: "var(--status-sepi)",
   Normal: "var(--status-normal)",
@@ -28,7 +23,7 @@ export default function CrowdStatusCard({ crowd_status }: CrowdStatusCardProps) 
 
   return (
     <div className={styles.card}>
-      <span className={styles.label}>Status Keramaian</span>
+      <span className={styles.label}>Status kepadatan</span>
       <span
         className={styles.status}
         style={statusStyle}

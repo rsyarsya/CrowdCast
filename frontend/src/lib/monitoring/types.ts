@@ -18,6 +18,13 @@ export interface MonitoringRecord {
   crowd_status: CrowdStatus;
 }
 
+export interface TrendPoint {
+  timestamp: string;
+  /** Mean across measurements in a time bucket. */
+  count: number;
+  peak: number;
+}
+
 /**
  * Latest prediction for one horizon. `is_simulation` is true for mock/seeded
  * values that are not produced by a forecasting model; the UI must label them.

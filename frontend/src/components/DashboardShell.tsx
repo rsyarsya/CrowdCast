@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
@@ -19,36 +20,43 @@ const ROLE_LABEL: Record<CurrentUser["role"], string> = {
 
 /**
  * DashboardShell provides the header (title, nav, and session) and renders
- * children below it. Pure props-in; no data fetching. History stays
- * unavailable until its route is implemented.
+ * children below it. Pure props-in; no data fetching.
  */
 export default function DashboardShell({ children, user }: DashboardShellProps) {
   return (
     <div className={styles.shell}>
       <header className={styles.header}>
-        <span className={styles.title}>CrowdCast</span>
-        <nav className={styles.nav} aria-label="Navigasi utama">
-          <Link className={styles.link} href="/dashboard">
-            Dashboard
-          </Link>
-          <span className={styles.unavailable} aria-disabled="true">
-            History (Segera hadir)
-          </span>
-        </nav>
-        {user && (
-          <div className={styles.session}>
-            <span className={styles.user}>
-              {user.name} · {ROLE_LABEL[user.role]}
-            </span>
-            <form action={logoutAction}>
-              <button className={styles.logout} type="submit">
-                Keluar
-              </button>
-            </form>
-          </div>
-        )}
+        <div className={styles.bar}>
+          <Image
+            src="/brand/crowdcast-logo-graphite.png"
+            alt="CrowdCast"
+            width={162}
+            height={54}
+            className={styles.logo}
+          />
+          <nav className={styles.nav} aria-label="Navigasi utama">
+            <Link className={styles.link} href="/dashboard" aria-current="page">
+              Dashboard
+            </Link>
+          </nav>
+          {user && (
+            <div className={styles.session}>
+              <span className={styles.user}>
+                {user.name} · {ROLE_LABEL[user.role]}
+              </span>
+              <form action={logoutAction}>
+                <button className={styles.logout} type="submit">
+                  Keluar
+                </button>
+              </form>
+            </div>
+          )}
+        </div>
       </header>
-      <main className={styles.content}>{children}</main>
+      <main className={styles.content}>
+        <h1 className={styles.title}>Pemantauan keramaian</h1>
+        {children}
+      </main>
     </div>
   );
 }
