@@ -126,6 +126,61 @@ describe("dashboard composition", () => {
   });
 });
 
+describe("dashboard camera selection", () => {
+  const cameras = [
+    { camera_id: "CAM-01", name: "Lobi", location: "Lobi Gedung A", is_active: true },
+    { camera_id: "CAM-02", name: "Kantin", location: "Kantin Gedung B", is_active: true },
+    { camera_id: "CAM-03", name: "Gudang", location: "Gudang", is_active: false },
+  ];
+
+  it("shows the camera from the URL and lists the active cameras", async () => {
+    vi.stubEnv("NEXT_PUBLIC_MONITORING_SOURCE", "api");
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.endsWith("/cameras")) return jsonResponse(cameras);
+      if (url.endsWith("/monitoring/latest")) {
+        return jsonResponse({
+          camera_id: "CAM-02",
+          location: "Kantin Gedung B",
+          timestamp: "2026-09-23T10:02:00+07:00",
+          people_count: 8,
+          crowd_status: "Normal",
+        });
+      }
+      return jsonResponse({ detail: "no_prediction" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(await DashboardPage({ searchParams: Promise.resolve({ camera: "CAM-02" }) }));
+
+    expect(fetchMock.mock.calls.some(([url]) =>
+      url.endsWith("/api/v1/cameras/CAM-02/monitoring/latest"))).toBe(true);
+    const select = screen.getByRole("combobox", { name: "Kamera" }) as HTMLSelectElement;
+    expect(select.value).toBe("CAM-02");
+    expect(Array.from(select.options, (option) => option.value)).toEqual(["CAM-01", "CAM-02"]);
+  });
+
+  it("keeps the selector when the chosen camera does not exist", async () => {
+    vi.stubEnv("NEXT_PUBLIC_MONITORING_SOURCE", "api");
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      url.endsWith("/cameras")
+        ? jsonResponse(cameras)
+        : jsonResponse({ detail: "camera_not_found" }, 404)));
+
+    render(await DashboardPage({ searchParams: Promise.resolve({ camera: "CAM-09" }) }));
+
+    expect(screen.getByRole("alert").textContent).toContain("Kamera CAM-09 tidak ditemukan.");
+    expect(screen.getByRole("combobox", { name: "Kamera" })).toBeTruthy();
+  });
+
+  it("hides the selector in mock mode", async () => {
+    vi.stubEnv("NEXT_PUBLIC_MONITORING_SOURCE", "mock");
+
+    render(await DashboardPage());
+
+    expect(screen.queryByRole("combobox", { name: "Kamera" })).toBeNull();
+  });
+});
+
 describe("dashboard session", () => {
   it("sends an expired session back to login", async () => {
     vi.stubEnv("NEXT_PUBLIC_MONITORING_SOURCE", "api");

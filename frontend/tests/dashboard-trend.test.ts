@@ -41,6 +41,17 @@ describe("density history endpoint", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
   });
 
+  it("reads history for the camera chosen on the dashboard", async () => {
+    vi.stubEnv("NEXT_PUBLIC_MONITORING_SOURCE", "api");
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ points: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await GET(new Request(`${url}?camera=CAM-02&hours=1&end=${end}`));
+
+    const upstream = new URL(String(fetchMock.mock.calls[0]?.[0]));
+    expect(upstream.pathname).toBe("/api/v1/cameras/CAM-02/monitoring/summary");
+  });
+
   it("returns the full 24-hour range with no samples when history is empty", async () => {
     vi.stubEnv("NEXT_PUBLIC_MONITORING_SOURCE", "api");
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ points: [] }));
