@@ -24,6 +24,7 @@ COPY --from=build /opt/venv /opt/venv
 # Bake the detector weights in so the worker never downloads at runtime.
 ADD --chmod=644 https://github.com/ultralytics/assets/releases/download/v8.3.0/yolo11s.pt /opt/models/yolo11s.pt
 COPY app ./app
+RUN mkdir -p /app/data/models && chown -R crowdcast /app/data
 USER crowdcast
 # Videos and forecast models are mounted at /app/data (see deploy/README.md).
 ENTRYPOINT ["python", "-m", "app.worker"]
