@@ -21,23 +21,32 @@ Dashboard Next.js |   -> api: FastAPI (1 proses, port 8000 internal) |
 
 Ukuran yang disarankan: **Standard_D4s_v5** (4 vCPU, 16 GB) bila worker ikut berjalan di VM; **Standard_B2s** cukup bila hanya API. Ubuntu 24.04 LTS, disk 64 GB.
 
-Dengan Azure CLI (atau lewat Portal dengan isian yang sama):
+VM dibuat di **resource group yang diberikan dosen/admin** pada subscription praktikum. Akun kita minimal butuh peran *Contributor* pada resource group itu; bila muncul `AuthorizationFailed`, minta peran tersebut ke admin. Region VM mengikuti region resource group.
+
+Dengan Azure CLI (atau lewat Portal dengan isian yang sama). Ganti nilai `RG` dengan nama resource group yang diberikan:
 
 ```sh
-az group create --name crowdcast-rg --location southeastasia
-az vm create --resource-group crowdcast-rg --name crowdcast-vm \
+az login
+az account set --subscription "<nama atau id subscription praktikum>"
+RG="<resource-group-dari-dosen>"
+az group show --name "$RG" --query location -o tsv     # region, misalnya southeastasia
+
+az vm create --resource-group "$RG" --name crowdcast-vm \
   --image Ubuntu2404 --size Standard_D4s_v5 --os-disk-size-gb 64 \
   --admin-username azureuser --generate-ssh-keys \
-  --public-ip-sku Standard --public-ip-address-dns-name crowdcast-api
-az vm open-port --resource-group crowdcast-rg --name crowdcast-vm --port 80,443 --priority 900
+  --public-ip-sku Standard --public-ip-address-dns-name crowdcast-api \
+  --tags project=crowdcast
+az vm open-port --resource-group "$RG" --name crowdcast-vm --port 80,443 --priority 900
 ```
 
-`--public-ip-address-dns-name` memberi domain gratis `crowdcast-api.southeastasia.cloudapp.azure.com` yang bisa langsung dipakai sebagai `API_DOMAIN`. Bila memakai domain sendiri, buat DNS A record ke IP publik VM. Port 22 (SSH) sebaiknya dibatasi ke IP kampus/rumah di Network Security Group.
+Bila resource group dipakai bersama tim lain, beri nama VM dan label DNS yang unik (misalnya `crowdcast-kelompok3`). Bila ukuran VM ditolak karena kuota (`QuotaExceeded` atau `SkuNotAvailable`), cek yang tersedia dengan `az vm list-skus --location <region> --resource-type virtualMachines -o table` lalu pilih ukuran 4 vCPU lain, atau `Standard_B2s` dengan worker dari laptop.
+
+`--public-ip-address-dns-name` memberi domain gratis `crowdcast-api.<region>.cloudapp.azure.com` yang bisa langsung dipakai sebagai `API_DOMAIN`. Bila memakai domain sendiri, buat DNS A record ke IP publik VM. Port 22 (SSH) sebaiknya dibatasi ke IP kampus/rumah di Network Security Group.
 
 Pasang Docker di VM:
 
 ```sh
-ssh azureuser@crowdcast-api.southeastasia.cloudapp.azure.com
+ssh azureuser@crowdcast-api.<region>.cloudapp.azure.com
 curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker $USER && exit   # login ulang agar grup docker aktif
 ```
@@ -129,7 +138,7 @@ Update versi: `git pull` lalu `docker compose up -d --build`. Backup database:
 docker compose exec db pg_dump -U crowdcast crowdcast > backup-$(date +%F).sql
 ```
 
-Matikan VM saat tidak dipakai agar kredit Azure tidak habis: `az vm deallocate -g crowdcast-rg -n crowdcast-vm` (nyalakan lagi dengan `az vm start`). IP dan domain `cloudapp.azure.com` tetap sama karena memakai IP Standard statis.
+Matikan VM saat tidak dipakai agar kredit Azure tidak habis: `az vm deallocate -g "$RG" -n crowdcast-vm` (nyalakan lagi dengan `az vm start`). IP dan domain `cloudapp.azure.com` tetap sama karena memakai IP Standard statis.
 
 ## Opsi B: Azure Container Apps dan Azure Database for PostgreSQL
 
