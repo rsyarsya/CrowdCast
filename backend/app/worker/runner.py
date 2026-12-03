@@ -130,14 +130,19 @@ class VisionWorker:
     # Sender side -----------------------------------------------------------
 
     def send_pending(self, max_items: int | None = None) -> None:
-        """Upload queued items once. Called repeatedly by the sender thread."""
-        handled = 0
-        while max_items is None or handled < max_items:
+        """Upload queued items once. Called repeatedly by the sender thread.
+
+        Records go first. Frames and live state are limited to what was queued
+        when the call started: on a slow link the reader refills the outbox
+        faster than it drains, and an unbounded loop would never reach records.
+        """
+        self._send_records()
+        limit = self._outbox.qsize() if max_items is None else max_items
+        for _ in range(limit):
             try:
                 kind, payload = self._outbox.get_nowait()
             except queue.Empty:
                 break
-            handled += 1
             try:
                 if kind == "frame":
                     self.sender.put_frame(payload)
@@ -146,6 +151,8 @@ class VisionWorker:
                     self.sender.put_live(payload)
             except Exception as exc:  # network errors must not stop the worker
                 self._note_error(exc)
+
+    def _send_records(self) -> None:
         while True:
             try:
                 record = self._records.get_nowait()
