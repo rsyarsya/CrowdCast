@@ -1,27 +1,25 @@
+import Image from "next/image";
 import Link from "next/link";
+
+import LobbyScan from "./login/LobbyScan";
+import styles from "./home.module.css";
 
 export default function Home() {
   return (
-    <main
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: "0.75rem",
-        padding: "2rem",
-        textAlign: "center",
-      }}
-    >
-      <h1 style={{ fontSize: "2rem" }}>CrowdCast</h1>
-      <p style={{ maxWidth: "40rem", color: "var(--muted)" }}>
-        Antarmuka web untuk pemantauan keramaian berbasis Computer Vision dan AI.
-        Masuk dengan akun operator atau administrator untuk membuka dashboard.
-      </p>
-      <Link href="/dashboard" style={{ color: "var(--accent)" }}>
-        Masuk ke Dashboard Live Monitoring
-      </Link>
+    <main className={styles.page}>
+      <div className={styles.hero}>
+        <section className={styles.intro}>
+          <Image src="/brand/crowdcast-logo-graphite.png" alt="CrowdCast"
+            width={240} height={80} preload className={styles.logo} />
+          <h1>Pantau kepadatan kerumunan.</h1>
+          <p>Lihat jumlah orang dari kamera, telusuri riwayat kepadatan, dan pantau prediksi hingga 30 menit ke depan.</p>
+          <Link className={styles.action} href="/dashboard">Buka dashboard</Link>
+        </section>
+        <figure className={styles.scene}>
+          <LobbyScan />
+          <figcaption>Ilustrasi pemindaian lobi</figcaption>
+        </figure>
+      </div>
     </main>
   );
 }

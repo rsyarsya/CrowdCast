@@ -17,7 +17,7 @@ export default function LobbyScan() {
 
     const points = createLobbyPoints();
     const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-    const initialTime = performance.now();
+    let initialTime = performance.now();
     let progress = reducedMotion.matches ? 1 : 0;
     let frame = 0;
 
@@ -26,13 +26,18 @@ export default function LobbyScan() {
     }
 
     function animate(now: number) {
-      progress = Math.min(1, (now - initialTime) / SCAN_DURATION_MS);
+      const phase = ((now - initialTime) / SCAN_DURATION_MS) % 2;
+      progress = (1 - Math.cos(Math.PI * phase)) / 2;
       paint();
-      if (progress < 1) frame = requestAnimationFrame(animate);
+      frame = requestAnimationFrame(animate);
     }
 
     function applyMotionPreference() {
-      if (!reducedMotion.matches) return;
+      if (!reducedMotion.matches) {
+        initialTime = performance.now() - SCAN_DURATION_MS;
+        frame = requestAnimationFrame(animate);
+        return;
+      }
       cancelAnimationFrame(frame);
       progress = 1;
       paint();
