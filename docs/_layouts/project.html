@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="{{ page.description | default: site.description | escape }}">
+  <title>{{ page.title | default: site.title | escape }}</title>
+  <link rel="stylesheet" href="{{ '/assets/project.css' | relative_url }}">
+</head>
+<body>
+  <a class="skip" href="#isi">Lewati navigasi</a>
+  <header><div class="bar">
+    <a href="{{ '/' | relative_url }}"><img src="{{ '/images/crowdcast-logo.png' | relative_url }}" alt="CrowdCast" width="162" height="54"></a>
+    <nav aria-label="Dokumentasi"><a href="{{ '/#panduan-operator' | relative_url }}">Panduan</a><a href="{{ '/ai/evaluation.html' | relative_url }}">Evaluasi AI</a><a href="https://github.com/rsyarsya/CrowdCast">GitHub</a></nav>
+  </div></header>
+  <main id="isi">{{ content }}</main>
+  <footer>Senior Project Teknologi Informasi · DTETI, Universitas Gadjah Mada</footer>
+</body>
+</html>

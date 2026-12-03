@@ -122,6 +122,20 @@ describe("LiveSummary", () => {
     expect(screen.getByLabelText("Status keramaian: Sepi")).toBeTruthy();
   });
 
+  // Known issue: reconnect cleanup cancels the timeout for the last live reading.
+  it.fails("kembali ke record tersimpan jika koneksi baru belum mengirim bacaan", async () => {
+    renderSummary();
+    await flush();
+    const first = latestSource();
+    act(() => first.emit("live", reading));
+    expect(screen.getByText("15")).toBeTruthy();
+
+    act(() => first.onerror?.());
+    await flush(2_000);
+    await flush(LIVE_TIMEOUT_MS - 2_000);
+    expect(screen.getByText("1")).toBeTruthy();
+  });
+
   it("mengabaikan event live yang sudah stale", async () => {
     renderSummary();
     await flush();
@@ -150,6 +164,8 @@ describe("LiveSummary", () => {
     await flush();
     const first = latestSource();
     act(() => first.onopen?.());
+    act(() => first.emit("live", reading));
+    expect(screen.getByText("15")).toBeTruthy();
 
     act(() => first.onerror?.());
     expect(first.closed).toBe(true);
@@ -159,6 +175,8 @@ describe("LiveSummary", () => {
     expect(second).not.toBe(first);
     expect(second.url).toContain("ticket=t2");
     act(() => second.onopen?.());
+    act(() => second.emit("live", { ...reading, people_count: 16 }));
+    expect(screen.getByText("16")).toBeTruthy();
     await flush(REFRESH_DELAY_MS);
     expect(refresh).toHaveBeenCalledTimes(1);
   });
